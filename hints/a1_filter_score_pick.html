@@ -1,0 +1,733 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A1 · Filter → Score → Pick：可行集、拒绝原因、过期遥测</title>
+
+<style>
+/* ai-infra-dev-skills · shared page styles (reports, knowledge pages, hint pages). No dependencies. */
+:root {
+  --bg: #f7f6f2; --surface: #ffffff; --surface-2: #f0eee8; --border: #dedad0;
+  --text: #22211e; --muted: #6b675e; --accent: #2f6fdb; --accent-soft: #e3ecfb;
+  --code-bg: #f3f1ea; --hl: #ffb020; --hl-soft: #fff1d6;
+  --l1: #2e8b57; --l1-soft: #e4f3ea; --l2: #b7791f; --l2-soft: #fbf0dc; --l3: #c0392b; --l3-soft: #fbe5e2;
+  --ok: #2e8b57; --bad: #c0392b; --warn: #b7791f; --idea: #7a4fc4;
+  --tk-kw: #8a3ab9; --tk-str: #2f7d32; --tk-num: #b5541c; --tk-com: #8a867c; --tk-fn: #2457b8; --tk-type: #0f7b8a;
+  --shadow: 0 1px 2px rgba(0,0,0,.05), 0 2px 8px rgba(0,0,0,.04); --radius: 10px;
+  --font: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei",
+          system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "JetBrains Mono", "SFMono-Regular", "Cascadia Code", Menlo, Consolas, "Noto Sans Mono CJK SC", monospace;
+  --left: 268px; --right: 220px; color-scheme: light;
+  /* diagram palette */
+  --f-dot: #d9d5cb; --f-acc: #2f6fdb; --f-acc-bg: #e3ecfb; --f-warn: #b7791f; --f-warn-bg: #fbf0dc; --f-pass: #2e8b57;
+  --f-pass-bg: #e4f3ea; --f-vio: #7a4fc4; --f-vio-bg: #efe8fb; --f-teal: #0f7b8a; --f-teal-bg: #e0f2f4;
+  --f-todo: #c0392b; --f-todo-bg: #fbe5e2;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #17181b; --surface: #1f2125; --surface-2: #26282d; --border: #363a41; --text: #e6e4df; --muted: #a19d94;
+  --accent: #7aa7ff; --accent-soft: #23314d; --code-bg: #1b1d21; --hl: #ffc14d; --hl-soft: #3a2f14;
+  --l1: #5cc98b; --l1-soft: #1d3327; --l2: #e6b25c; --l2-soft: #3a2f1b; --l3: #f08070; --l3-soft: #3d2320;
+  --ok: #5cc98b; --bad: #f08070; --warn: #e6b25c; --idea: #b79cf0;
+  --tk-kw: #d19ef0; --tk-str: #8fd18f; --tk-num: #f0a35e; --tk-com: #7f7b73; --tk-fn: #8cb4ff; --tk-type: #5cc9d6;
+  --shadow: 0 1px 2px rgba(0,0,0,.4); color-scheme: dark;
+  --f-dot: #30333a; --f-acc: #7aa7ff; --f-acc-bg: #23314d; --f-warn: #e6b25c; --f-warn-bg: #3a2f1b; --f-pass: #5cc98b;
+  --f-pass-bg: #1d3327; --f-vio: #b79cf0; --f-vio-bg: #2c2440; --f-teal: #5cc9d6; --f-teal-bg: #163238;
+  --f-todo: #f08070; --f-todo-bg: #3d2320; } }
+:root[data-theme="dark"] {
+  --bg: #17181b; --surface: #1f2125; --surface-2: #26282d; --border: #363a41; --text: #e6e4df; --muted: #a19d94;
+  --accent: #7aa7ff; --accent-soft: #23314d; --code-bg: #1b1d21; --hl: #ffc14d; --hl-soft: #3a2f14;
+  --l1: #5cc98b; --l1-soft: #1d3327; --l2: #e6b25c; --l2-soft: #3a2f1b; --l3: #f08070; --l3-soft: #3d2320;
+  --ok: #5cc98b; --bad: #f08070; --warn: #e6b25c; --idea: #b79cf0;
+  --tk-kw: #d19ef0; --tk-str: #8fd18f; --tk-num: #f0a35e; --tk-com: #7f7b73; --tk-fn: #8cb4ff; --tk-type: #5cc9d6;
+  --shadow: 0 1px 2px rgba(0,0,0,.4); color-scheme: dark;
+  --f-dot: #30333a; --f-acc: #7aa7ff; --f-acc-bg: #23314d; --f-warn: #e6b25c; --f-warn-bg: #3a2f1b; --f-pass: #5cc98b;
+  --f-pass-bg: #1d3327; --f-vio: #b79cf0; --f-vio-bg: #2c2440; --f-teal: #5cc9d6; --f-teal-bg: #163238;
+  --f-todo: #f08070; --f-todo-bg: #3d2320; }
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: 16px; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15.5px/1.78 var(--font); overflow-x: hidden; }
+a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+.muted { color: var(--muted); } .small { font-size: 13px; }
+.btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px;
+  padding: 3px 10px; font: inherit; font-size: 13px; cursor: pointer; line-height: 1.5; }
+.btn:hover:not(:disabled) { border-color: var(--accent); } .btn:disabled { opacity: .4; cursor: default; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* ---------- layout: left nav · content · right outline (code-wiki style) ---------- */
+.layout { display: grid; grid-template-columns: var(--left) minmax(0, 1fr); }
+.layout.has-right { grid-template-columns: var(--left) minmax(0, 1fr) var(--right); }
+.sidebar, .outline { position: sticky; top: 0; height: 100vh; height: 100dvh; overflow-y: auto; scrollbar-width: thin; }
+.sidebar { border-right: 1px solid var(--border); padding: 18px 10px 40px 16px; font-size: 13.2px; }
+.sidebar .brand { display: block; font-weight: 800; font-size: 15px; margin: 0 0 12px 6px; color: var(--text); }
+.sidebar a { display: block; padding: 2px 8px; border-radius: 6px; color: var(--text); line-height: 1.5; }
+.sidebar a:hover, .outline a:hover { background: var(--surface-2); text-decoration: none; }
+.sidebar .nav-group { margin: 14px 0 2px 8px; font-size: 11.5px; font-weight: 700; letter-spacing: .06em; color: var(--muted); text-transform: uppercase; }
+.sidebar a.nav-l2 { font-weight: 650; margin-top: 6px; }
+.sidebar a.nav-l3 { padding-left: 20px; color: var(--muted); font-size: 12.6px; }
+.sidebar a.cur, .outline a.cur { background: var(--accent-soft); color: var(--accent); }
+.sidebar a .nid { font: 700 12px var(--mono); color: var(--accent); margin-right: 6px; }
+.sidebar a.done .nid::after { content: " ✓"; color: var(--ok); }
+.outline { border-left: 1px solid var(--border); padding: 22px 12px 40px; font-size: 12.6px; }
+.outline .ttl { font-weight: 700; color: var(--muted); font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; margin: 0 0 8px 6px; }
+.outline a { display: block; padding: 2px 6px; border-radius: 6px; color: var(--muted); line-height: 1.45; }
+.outline a.o3 { padding-left: 16px; }
+main { max-width: 940px; padding: 28px 40px 90px; min-width: 0; }
+.cover { padding: 30px 0 14px; border-bottom: 1px solid var(--border); margin-bottom: 10px; }
+.cover .kicker { font: 700 12px var(--mono); letter-spacing: .12em; color: var(--accent); text-transform: uppercase; }
+.cover h1 { font-size: 33px; line-height: 1.25; margin: 10px 0 10px; letter-spacing: -.01em; }
+.cover .lede { color: var(--muted); margin: 6px 0; font-size: 16px; }
+.cover .meta { font: 12.5px var(--mono); color: var(--muted); }
+.pager { display: flex; justify-content: space-between; gap: 12px; margin: 48px 0 0; padding-top: 14px; border-top: 1px solid var(--border); }
+.theme-btn { position: fixed; right: 16px; bottom: 16px; z-index: 20; border: 1px solid var(--border); background: var(--surface);
+  color: var(--text); border-radius: 999px; padding: 6px 12px; font: 13px var(--font); cursor: pointer; box-shadow: var(--shadow); }
+
+/* ---------- typography ---------- */
+h2 { font-size: 25px; margin: 60px 0 12px; padding-top: 10px; border-top: 2px solid var(--text); letter-spacing: -.01em; }
+h3 { font-size: 19px; margin: 34px 0 8px; } h4 { font-size: 16px; margin: 22px 0 6px; }
+p, li { text-wrap: pretty; }
+code { font: 0.88em var(--mono); background: var(--code-bg); padding: 1px 5px; border-radius: 5px; overflow-wrap: anywhere; }
+pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; overflow-x: auto; line-height: 1.55; }
+pre code { background: none; padding: 0; font-size: 12.8px; overflow-wrap: normal; }
+a.src { font: 0.86em var(--mono); background: var(--accent-soft); padding: 1px 6px; border-radius: 5px; overflow-wrap: anywhere; }
+a.src::after { content: " ↗"; font-size: .85em; }
+.table-wrap { overflow-x: auto; margin: 12px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; background: var(--surface); }
+th, td { border: 1px solid var(--border); padding: 6px 10px; vertical-align: top; text-align: left; }
+th { background: var(--surface-2); font-weight: 650; }
+th:first-child, td:first-child { min-width: 5.5em; }
+blockquote { margin: 12px 0; padding: 4px 14px; border-left: 3px solid var(--border); color: var(--muted); }
+hr { border: 0; border-top: 1px solid var(--border); margin: 28px 0; }
+
+/* ---------- callouts ---------- */
+.callout { margin: 16px 0; padding: 10px 16px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--border); border-left-width: 4px; }
+.callout > :first-child { margin-top: 4px; } .callout > :last-child { margin-bottom: 4px; }
+.callout-title { font-weight: 700; margin-bottom: 2px; }
+.callout.key, .callout.info { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.callout.key > .callout-title, .callout.info > .callout-title { color: var(--accent); }
+.callout.warn { border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--surface)); }
+.callout.warn > .callout-title { color: var(--warn); }
+.callout.ok { border-left-color: var(--ok); background: color-mix(in srgb, var(--ok) 7%, var(--surface)); }
+.callout.idea { border-left-color: var(--idea); background: color-mix(in srgb, var(--idea) 7%, var(--surface)); }
+.callout.idea > .callout-title { color: var(--idea); }
+.callout.analogy { border-left-color: #d9822b; background: color-mix(in srgb, #d9822b 7%, var(--surface)); }
+.callout.analogy > .callout-title { color: #b8691c; }
+
+/* ---------- hints / answers / solutions ---------- */
+details.hint, details.solution { margin: 12px 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+details.hint > summary, details.solution > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 10px; padding: 8px 14px; font-weight: 650; border-radius: var(--radius); }
+details > summary::-webkit-details-marker { display: none; }
+details.hint > summary::after, details.solution > summary::after { content: "▸"; margin-left: auto; color: var(--muted); }
+details[open].hint > summary::after, details[open].solution > summary::after { content: "▾"; }
+details[open].hint > summary, details[open].solution > summary { border-bottom: 1px solid var(--border); border-radius: var(--radius) var(--radius) 0 0; }
+details.hint > .body, details.solution > .body { padding: 6px 16px 14px; }
+.lvl { display: inline-block; border-radius: 6px; padding: 0 8px; font-size: 12px; font-weight: 700; color: #fff; }
+details.hint.l1 > summary { background: var(--l1-soft); } details.hint.l1 .lvl { background: var(--l1); }
+details.hint.l2 > summary { background: var(--l2-soft); } details.hint.l2 .lvl { background: var(--l2); }
+details.hint.l3 > summary { background: var(--l3-soft); } details.hint.l3 .lvl { background: var(--l3); }
+details.solution > summary { background: var(--l3-soft); } details.solution .lvl { background: var(--l3); }
+.spoiler-note { font-size: 12px; color: var(--muted); font-weight: 400; }
+details.answer { margin: 10px 0; border: 1px dashed var(--border); border-radius: 8px; background: var(--surface); }
+details.answer > summary { cursor: pointer; padding: 6px 12px; color: var(--accent); font-size: 14px; }
+details.answer > .body { padding: 2px 14px 10px; }
+
+/* ---------- code boxes ---------- */
+.codebox { margin: 14px 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--code-bg); }
+.code-head { display: flex; align-items: center; gap: 10px; padding: 5px 10px; background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: 12.5px; }
+.code-head .path { font-family: var(--mono); font-weight: 600; } .code-head .btn { margin-left: auto; padding: 1px 8px; font-size: 12px; }
+.codebox pre { margin: 0; border: 0; border-radius: 0; max-height: 560px; }
+.hljs-keyword, .hljs-built_in { color: var(--tk-kw); } .hljs-string { color: var(--tk-str); } .hljs-number { color: var(--tk-num); }
+.hljs-comment { color: var(--tk-com); font-style: italic; } .hljs-title, .hljs-title.function_ { color: var(--tk-fn); }
+.hljs-type, .hljs-class .hljs-title { color: var(--tk-type); } .hljs-meta { color: var(--warn); }
+
+/* ---------- stepper (step-through animation) ---------- */
+.stepper { margin: 18px 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.stepper > .st-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 12px; background: var(--surface-2); border-bottom: 1px solid var(--border); border-radius: var(--radius) var(--radius) 0 0; }
+.stepper .st-title { font-weight: 650; } .stepper .st-count { color: var(--muted); font: 13px var(--mono); }
+.stepper .st-ctrl { margin-left: auto; display: flex; gap: 6px; }
+.stepper .st-dots { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 12px 0; }
+.stepper .st-dot { width: 26px; height: 22px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font: 11px var(--mono); cursor: pointer; padding: 0; }
+.stepper .st-dot.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.stepper .st-dot.seen:not(.on) { border-color: var(--accent); color: var(--accent); }
+.stepper .st-diagram { padding: 10px 12px 0; } .stepper .st-diagram figure.flow { margin: 0; box-shadow: none; }
+.stepper .step { padding: 8px 16px 12px; }
+.stepper .step > .step-title { font-weight: 650; margin: 4px 0 6px; color: var(--accent); }
+.stepper.js .step { display: none; } .stepper.js .step.active { display: block; animation: fadein .22s ease; }
+.stepper:not(.js) .step + .step { border-top: 1px dashed var(--border); }
+@keyframes fadein { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+
+/* ---------- tabs ---------- */
+.tabs { margin: 14px 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.tab-heads { display: flex; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--border); background: var(--surface-2); border-radius: var(--radius) var(--radius) 0 0; }
+.tab-btn { border: 1px solid transparent; border-bottom: 0; background: none; color: var(--muted); padding: 4px 12px; border-radius: 8px 8px 0 0; font: inherit; font-size: 13.5px; cursor: pointer; }
+.tab-btn.on { background: var(--surface); border-color: var(--border); color: var(--text); font-weight: 650; margin-bottom: -1px; }
+.tab-pane { display: none; padding: 4px 16px 10px; } .tab-pane.on { display: block; }
+
+/* ---------- cells ---------- */
+.cells { display: inline-flex; flex-wrap: wrap; gap: 3px; vertical-align: middle; }
+.cell { display: inline-block; min-width: 24px; padding: 0 5px; text-align: center; border: 1px solid var(--border); border-radius: 5px; font: 12px/20px var(--mono); background: var(--surface); }
+.cell.t { background: var(--f-acc-bg); border-color: var(--f-acc); } .cell.h { background: var(--f-vio-bg); border-color: var(--f-vio); }
+.cell.w { background: var(--f-teal-bg); border-color: var(--f-teal); } .cell.on { background: var(--hl-soft); border-color: var(--hl); font-weight: 700; }
+.cell.off { opacity: .45; } .cell.bad { background: var(--l3-soft); border-color: var(--bad); color: var(--bad); }
+.cell.ok { background: var(--l1-soft); border-color: var(--ok); color: var(--ok); } .cell.gap { border-style: dashed; }
+
+/* ---------- hub cards / progress ---------- */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 12px 0 8px; }
+.card { display: block; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 10px 14px; color: var(--text); box-shadow: var(--shadow); }
+.card:hover { border-color: var(--accent); text-decoration: none; }
+.card .cid { font: 700 12.5px var(--mono); color: var(--accent); } .card .cmeta { color: var(--muted); font-size: 12px; }
+.card .ctitle { font-weight: 650; margin: 2px 0 6px; line-height: 1.45; }
+.card .clinks { font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.card.done { border-color: var(--ok); } .card.done .cid::after { content: " ✓"; color: var(--ok); }
+.progress { height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin: 8px 0 4px; }
+.progress > div { height: 100%; width: 0; background: var(--ok); transition: width .3s; }
+.done-row { display: flex; align-items: center; gap: 8px; margin: 10px 0; font-size: 14px; }
+
+/* ---------- React-Flow-style diagrams ---------- */
+figure.flow { margin: 16px 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); overflow: hidden; }
+.flow-head { display: flex; align-items: baseline; gap: 10px; padding: 7px 12px; font-weight: 700; font-size: 14px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.flow-hint { margin-left: auto; font-weight: 400; font-size: 11.5px; color: var(--muted); }
+.flow-body { overflow-x: auto; }
+.flow-body svg { display: block; margin: 0 auto; max-width: 100%; height: auto; font-family: var(--font); }
+figure.flow figcaption { padding: 7px 12px 9px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); }
+.f-bgdot { fill: var(--f-dot); }
+.f-node rect.f-box { fill: var(--surface); stroke: var(--border); stroke-width: 1.3; filter: drop-shadow(0 1px 1.5px rgba(10,20,40,.10)); transition: stroke-width .15s, opacity .2s; }
+.f-node text.f-t { fill: var(--text); font-size: 13px; font-weight: 650; }
+.f-node text.f-s { fill: var(--muted); font-size: 11px; font-family: var(--mono); }
+.f-node .f-handle { fill: var(--surface); stroke: var(--muted); stroke-width: 1.2; }
+.f-node.k-acc rect.f-box { fill: var(--f-acc-bg); stroke: var(--f-acc); } .f-node.k-warn rect.f-box { fill: var(--f-warn-bg); stroke: var(--f-warn); }
+.f-node.k-pass rect.f-box { fill: var(--f-pass-bg); stroke: var(--f-pass); } .f-node.k-vio rect.f-box { fill: var(--f-vio-bg); stroke: var(--f-vio); }
+.f-node.k-teal rect.f-box { fill: var(--f-teal-bg); stroke: var(--f-teal); } .f-node.k-todo rect.f-box { fill: var(--f-todo-bg); stroke: var(--f-todo); }
+.f-node.k-dark rect.f-box { fill: var(--text); stroke: var(--text); } .f-node.k-dark text { fill: var(--bg) !important; }
+.f-node.k-ghost rect.f-box { fill: none; stroke-dasharray: 4 3; }
+.f-grp rect { fill: none; stroke: var(--border); stroke-width: 1.4; stroke-dasharray: 6 4; }
+.f-grp text { fill: var(--muted); font-size: 11.5px; font-family: var(--mono); }
+.f-grp.k-acc rect { fill: var(--f-acc-bg); fill-opacity: .35; stroke: var(--f-acc); } .f-grp.k-warn rect { fill: var(--f-warn-bg); fill-opacity: .45; stroke: var(--f-warn); }
+.f-grp.k-pass rect { fill: var(--f-pass-bg); fill-opacity: .45; stroke: var(--f-pass); } .f-grp.k-vio rect { fill: var(--f-vio-bg); fill-opacity: .45; stroke: var(--f-vio); }
+.f-grp.k-teal rect { fill: var(--f-teal-bg); fill-opacity: .45; stroke: var(--f-teal); } .f-grp.k-todo rect { fill: var(--f-todo-bg); fill-opacity: .45; stroke: var(--f-todo); }
+.f-e { fill: none; stroke: var(--muted); stroke-width: 1.6; transition: opacity .2s; }
+.f-e.k-acc { stroke: var(--f-acc); } .f-e.k-warn { stroke: var(--f-warn); } .f-e.k-pass { stroke: var(--f-pass); }
+.f-e.k-vio { stroke: var(--f-vio); } .f-e.k-teal { stroke: var(--f-teal); } .f-e.k-todo { stroke: var(--f-todo); }
+.f-ah { fill: var(--muted); transition: opacity .2s; } .f-ah.k-acc { fill: var(--f-acc); } .f-ah.k-warn { fill: var(--f-warn); } .f-ah.k-pass { fill: var(--f-pass); }
+.f-ah.k-vio { fill: var(--f-vio); } .f-ah.k-teal { fill: var(--f-teal); } .f-ah.k-todo { fill: var(--f-todo); }
+.f-e.dash { stroke-dasharray: 5 4; }
+.f-e.anim, .st-diagram svg.f-step .f-e.hl { stroke-dasharray: 6 4; animation: fdash .9s linear infinite; }
+@keyframes fdash { to { stroke-dashoffset: -20; } }
+@media (prefers-reduced-motion: reduce) { .f-e.anim, .st-diagram svg.f-step .f-e.hl { animation: none; } }
+.f-el rect { fill: var(--surface); stroke: var(--border); } .f-el text { fill: var(--text); font-size: 11px; font-family: var(--mono); }
+svg.f-on .f-e:not(.hl), svg.f-on .f-el:not(.hl), svg.f-on .f-ah:not(.hl), svg.f-step .f-e:not(.hl), svg.f-step .f-ah:not(.hl), svg.f-step .f-el:not(.hl) { opacity: .15; }
+svg.f-on .f-node:not(.hl), svg.f-step .f-node:not(.hl) { opacity: .35; }
+svg .f-node.hl rect.f-box { stroke-width: 2.6; }
+svg.f-step .f-node.hl rect.f-box { stroke: var(--hl); stroke-width: 3; }
+
+/* ---------- responsive / print ---------- */
+@media (max-width: 1180px) { .layout.has-right { grid-template-columns: var(--left) minmax(0, 1fr); } .outline { display: none; } }
+@media (max-width: 900px) {
+  .layout, .layout.has-right { display: block; } .sidebar, .outline { display: none; }
+  main { padding: 16px 16px 80px; } .cover h1 { font-size: 26px; } h2 { font-size: 22px; }
+}
+@media print {
+  .sidebar, .outline, .theme-btn, .flow-hint, .st-ctrl, .st-dots, .pager, .code-head .btn, .done-row, .progress, #prog-text { display: none !important; }
+  .layout, .layout.has-right { display: block; } main { max-width: none; padding: 0; }
+  body { font-size: 12.5px; background: #fff; }
+  h2 { break-before: page; margin-top: 0; } h3, h4 { break-after: avoid; }
+  .page-break { break-before: page; }
+  figure.flow, .callout, table, .stepper .step, details.answer { break-inside: avoid; }
+  .codebox pre { max-height: none !important; overflow: visible !important; white-space: pre-wrap; word-break: break-all; }
+  .stepper.js .step { display: block !important; border-top: 1px dashed var(--border); }
+  a.src::after { content: ""; }
+  .f-e.anim { animation: none; }
+}
+
+</style>
+</head>
+<body data-store="inference-cloud-drills" data-copied="已复制">
+<div class="layout has-right">
+<nav class="sidebar" aria-label="nav"><a class="brand" href="../index.html">Inference Cloud Drills</a>
+<div class="nav-group">领域知识</div>
+<a class="nav-l3" href="../knowledge/overview.html">总览：把推理云看成三条闭环</a>
+<a class="nav-l3" href="../knowledge/routing-and-engine.html">路由与引擎：围绕 KV 的两层调度</a>
+<a class="nav-l3" href="../knowledge/operations.html">运营与发布：衡量、诊断、比较、换版本</a>
+<a class="nav-l3" href="../knowledge/learning-loop.html">学习闭环：从日志到上线</a>
+<div class="nav-group">Track A · 路由</div>
+<a class="nav-l3 cur" data-id="A1" href="../hints/a1_filter_score_pick.html"><span class="nid">A1</span>Filter → Score → Pick：可行集、拒绝原因、过期遥测</a>
+<a class="nav-l3" data-id="A2" href="../hints/a2_kv_overlap_cost.html"><span class="nid">A2</span>KV-aware 成本：链式前缀哈希、衰减的 overlap credit、softmax 选择</a>
+<a class="nav-l3" data-id="A3" href="../hints/a3_session_affinity.html"><span class="nid">A3</span>会话软亲和：TTL 绑定、流式 lease、spill 与 failover</a>
+<div class="nav-group">Track B · 引擎与 KV</div>
+<a class="nav-l3" data-id="B1" href="../hints/b1_reservation_ledger.html"><span class="nid">B1</span>原子准入账本：预留、lease 过期回收、epoch fencing</a>
+<a class="nav-l3" data-id="B2" href="../hints/b2_iteration_scheduler.html"><span class="nid">B2</span>vLLM v1 调度一步：running 优先、长 prefill 上限、chunked prefill、抢占</a>
+<a class="nav-l3" data-id="B3" href="../hints/b3_quantile_admission.html"><span class="nid">B3</span>输出长度分位数预留：收缩分位数、覆盖率检验、预留门</a>
+<a class="nav-l3" data-id="B4" href="../hints/b4_engine_config_fit.html"><span class="nid">B4</span>引擎配置校验与显存可行性</a>
+<div class="nav-group">Track C · SLO、容量与成本</div>
+<a class="nav-l3" data-id="C1" href="../hints/c1_request_timeline_goodput.html"><span class="nid">C1</span>请求时间线：延迟分解、goodput 口径、截断检测</a>
+<a class="nav-l3" data-id="C2" href="../hints/c2_capacity_plan.html"><span class="nid">C2</span>容量规划：Little&#x27;s Law、KV、N+1 与 surge、P/D 盈亏平衡</a>
+<a class="nav-l3" data-id="C3" href="../hints/c3_cost_levers.html"><span class="nid">C3</span>成本杠杆：cost per good、前缀复用、量化余量、投机解码</a>
+<div class="nav-group">Track D · 诊断与发布</div>
+<a class="nav-l3" data-id="D1" href="../hints/d1_bottleneck_diagnosis.html"><span class="nid">D1</span>证据驱动的瓶颈诊断</a>
+<a class="nav-l3" data-id="D2" href="../hints/d2_pareto_config_select.html"><span class="nid">D2</span>噪声下的约束 + Pareto 配置选择</a>
+<a class="nav-l3" data-id="D3" href="../hints/d3_drain_lifecycle.html"><span class="nid">D3</span>Worker drain 状态机与 admission fence</a>
+<a class="nav-l3" data-id="D4" href="../hints/d4_canary_analysis.html"><span class="nid">D4</span>Canary 判定：Argo 的 metric 评估 + 推理 SLO 测量</a>
+<div class="nav-group">Track E · 学习闭环</div>
+<a class="nav-l3" data-id="E1" href="../hints/e1_experience_gate.html"><span class="nid">E1</span>Experience 数据闸门：join、泄漏、合法动作、截尾</a>
+<a class="nav-l3" data-id="E2" href="../hints/e2_off_policy_eval.html"><span class="nid">E2</span>离线策略评估：IPS、SNIPS、DR、ESS 与拒绝</a></nav>
+<main>
+<header class="cover"><div class="kicker">A1 · Track A · 路由 · 40 分钟 · 中</div><h1>A1 · Filter → Score → Pick：可行集、拒绝原因、过期遥测</h1><p class="lede">路由的第一原则写成代码：先用硬约束圈出可行集，再只在可行集里打分，最后确定性地选一个，并为每个被拒的 worker 留下原因。</p><p class="small">文件: <a href="https://github.com/kzhou003/inference-cloud-drills/blob/main/mine/a1_filter_score_pick.py"><code>mine/a1_filter_score_pick.py</code></a> <span class="muted small">你的代码</span> · <a href="https://github.com/kzhou003/inference-cloud-drills/blob/main/tests/test_a1_filter_score_pick.py"><code>tests/test_a1_filter_score_pick.py</code></a> <span class="muted small">测试</span> · <a href="https://github.com/kzhou003/inference-cloud-drills/blob/main/solutions/a1_filter_score_pick.py"><code>solutions/a1_filter_score_pick.py</code></a> <span class="muted small">参考解</span></p><label class="done-row"><input type="checkbox" id="done-box" data-id="A1"> 我已完成这道题</label></header>
+<h2 id="a1-1">题面速览</h2>
+<ul>
+<li><strong>在系统中的位置</strong>：每个请求进入 worker 级路由时调用一次。Dynamo 把这一步拆成过滤和打分两段，过滤失败的原因是一个枚举（<a class="src" href="https://github.com/ai-dynamo/dynamo/blob/681b456cc251b616a0b01662bedc9f7fb03f4286/lib/router/scheduler/src/filter.rs#L13">WorkerEligibilityError</a>）；llm-d 的 EPP 叫 filter / scorer / picker，结构一样。</li>
+<li><strong>你要实现</strong>：<code>select(request, workers, weights, max_age_s, stale_penalty_ms)</code>。<code>Worker</code>、<code>Request</code>、<code>Weights</code>、<code>Decision</code> 已经给出。</li>
+<li><strong>难点在这几条规则</strong>：
+<ol>
+<li>硬约束按固定顺序检查：<code>unhealthy</code> → <code>model</code> → <code>tenant</code> → <code>kv</code>，记录<strong>第一个</strong>失败的原因。被拒的 worker 不打分。</li>
+<li>分数是四项加权和；只有可行的 worker 有分数。</li>
+<li>遥测过期（<code>now - observed_at &gt; max_age_s</code>）不剔除，加 <code>stale_penalty_ms</code> 并记进 <code>stale</code>。</li>
+<li>平局取 <code>worker_id</code> 字典序最小的，结果与输入顺序无关。</li>
+<li>负权重、负 <code>max_age_s</code>、重复 id 抛 <code>ValueError</code>。</li>
+</ol>
+</li>
+</ul>
+<p><strong>验收要点</strong>：最低分胜出 · KV 不够的便宜 worker 永远不被选 · 拒绝原因的顺序 · 租户白名单 · 平局与顺序无关 · 权重改变选择 · 原文档例题的真实答案 · 过期惩罚但不剔除 · 恰好等于 max_age 不算过期 · 非法输入 · 随机 fleet 上从不选不可行 worker</p>
+<h2 id="a1-2">直觉与类比</h2>
+
+<div class="callout analogy"><div class="callout-title">类比 · 医院分诊台</div><p>分诊台先问能不能看：这个科室开着吗（healthy）、看这种病吗（model）、收你这类医保吗（tenant）、还有床位吗（KV）。任何一个“不”都直接排除，哪怕那个科室现在一个人都没排队。剩下能看的科室，再比排队时间、检查时间、路程（四个成本）。如果某个科室的排队屏已经两分钟没刷新（遥测过期），你不会把它划掉，但会默认它“可能更挤”，除非实在没别的选择。</p>
+</div>
+<h2 id="a1-3">图解：三段式决策</h2>
+
+<figure class="flow"><div class="flow-head">硬约束 → 成本 → 选择<span class="flow-hint">悬停节点查看连接</span></div><div class="flow-body" data-flow="{&quot;title&quot;: &quot;硬约束 → 成本 → 选择&quot;, &quot;nodes&quot;: [{&quot;id&quot;: &quot;req&quot;, &quot;c&quot;: 0.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;请求&quot;, &quot;s&quot;: &quot;model · KV · tenant&quot;, &quot;k&quot;: &quot;dark&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;flt&quot;, &quot;c&quot;: 1.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;Filter&quot;, &quot;s&quot;: &quot;健康→模型→租户→KV&quot;, &quot;k&quot;: &quot;warn&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;sc&quot;, &quot;c&quot;: 2.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;Score&quot;, &quot;s&quot;: &quot;q·queue + p·prefill …&quot;, &quot;k&quot;: &quot;acc&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;pk&quot;, &quot;c&quot;: 3.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;Pick&quot;, &quot;s&quot;: &quot;(score, id) 最小&quot;, &quot;k&quot;: &quot;pass&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;rej&quot;, &quot;c&quot;: 1.0, &quot;r&quot;: 1.0, &quot;t&quot;: &quot;rejected&quot;, &quot;s&quot;: &quot;id → 第一个失败原因&quot;, &quot;k&quot;: &quot;todo&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;stale&quot;, &quot;c&quot;: 2.0, &quot;r&quot;: 1.0, &quot;t&quot;: &quot;stale&quot;, &quot;s&quot;: &quot;+penalty，不剔除&quot;, &quot;k&quot;: &quot;vio&quot;, &quot;w&quot;: 1.0}], &quot;edges&quot;: [{&quot;a&quot;: &quot;req&quot;, &quot;b&quot;: &quot;flt&quot;, &quot;t&quot;: &quot;&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: false}, {&quot;a&quot;: &quot;flt&quot;, &quot;b&quot;: &quot;sc&quot;, &quot;t&quot;: &quot;可行集&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: false}, {&quot;a&quot;: &quot;sc&quot;, &quot;b&quot;: &quot;pk&quot;, &quot;t&quot;: &quot;&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: false}, {&quot;a&quot;: &quot;flt&quot;, &quot;b&quot;: &quot;rej&quot;, &quot;t&quot;: &quot;&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: false}, {&quot;a&quot;: &quot;sc&quot;, &quot;b&quot;: &quot;stale&quot;, &quot;t&quot;: &quot;&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: true}], &quot;groups&quot;: [], &quot;cfg&quot;: {&quot;cw&quot;: 220.0, &quot;rh&quot;: 100.0, &quot;nw&quot;: 160.0}}"></div><figcaption>不变量：<code>scores</code> 和 <code>rejected</code> 的 key 互不相交、合起来正好是全部 worker。被拒的 worker 不可能因为“分数低”而被选中，这就是不把约束写成大罚分的原因。对照 lab 路由的 <code>Decider.filter</code>。</figcaption></figure>
+<h2 id="a1-4">逐步演示</h2>
+
+<div class="stepper"><div class="st-head"><span class="st-title">▶ 5 台 worker，请求 16 个 KV block，now = 10.0，max_age = 2 s</span><span class="st-count"></span><span class="st-ctrl"><button type="button" class="btn st-play" data-play="▶ 自动播放" data-pause="❚❚ 暂停">▶ 自动播放</button><button type="button" class="btn st-prev">← 上一步</button><button type="button" class="btn primary st-next">下一步 →</button></span></div><div class="st-dots"></div><div class="st-diagram"><figure class="flow"><div class="flow-body" data-flow="{&quot;title&quot;: &quot;&quot;, &quot;nodes&quot;: [{&quot;id&quot;: &quot;w0&quot;, &quot;c&quot;: 0.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;w0&quot;, &quot;s&quot;: &quot;queue 120&quot;, &quot;k&quot;: &quot;acc&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;w1&quot;, &quot;c&quot;: 1.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;w1&quot;, &quot;s&quot;: &quot;KV 8&quot;, &quot;k&quot;: &quot;acc&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;w2&quot;, &quot;c&quot;: 2.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;w2&quot;, &quot;s&quot;: &quot;unhealthy&quot;, &quot;k&quot;: &quot;acc&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;w3&quot;, &quot;c&quot;: 3.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;w3&quot;, &quot;s&quot;: &quot;看到于 6.0&quot;, &quot;k&quot;: &quot;acc&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;w4&quot;, &quot;c&quot;: 4.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;w4&quot;, &quot;s&quot;: &quot;queue 60&quot;, &quot;k&quot;: &quot;acc&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;d&quot;, &quot;c&quot;: 2.0, &quot;r&quot;: 1.0, &quot;t&quot;: &quot;Decision&quot;, &quot;s&quot;: &quot;&quot;, &quot;k&quot;: &quot;pass&quot;, &quot;w&quot;: 1.0}], &quot;edges&quot;: [{&quot;a&quot;: &quot;w0:b&quot;, &quot;b&quot;: &quot;d:l&quot;, &quot;t&quot;: &quot;&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: true}, {&quot;a&quot;: &quot;w4:b&quot;, &quot;b&quot;: &quot;d:r&quot;, &quot;t&quot;: &quot;&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: true}, {&quot;a&quot;: &quot;w3:b&quot;, &quot;b&quot;: &quot;d:t&quot;, &quot;t&quot;: &quot;&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: true}], &quot;groups&quot;: [], &quot;cfg&quot;: {&quot;cw&quot;: 150.0, &quot;rh&quot;: 84.0, &quot;nw&quot;: 124.0}}"></div></figure></div><div class="st-body"><div class="step" data-hl="w1,w2"><div class="step-title">1. 过滤</div><p><code>w1</code> 只有 8 个空闲 block，记 <code>kv</code>；<code>w2</code> 不健康，记 <code>unhealthy</code>。<code>w1</code> 的排队只有 5 ms，是最“便宜”的一台，但它进不了可行集。</p>
+</div><div class="step" data-hl="w0,w4"><div class="step-title">2. 打分</div><p>权重全为 1，prefill 30、decode 12：<code>w0 = 120 + 30 + 12 = 162</code>，<code>w4 = 60 + 30 + 12 = 102</code>。</p>
+</div><div class="step" data-hl="w3"><div class="step-title">3. 过期惩罚</div><p><code>w3</code> 的数字是 4 秒前的（6.0），超过 2 秒：<code>20 + 30 + 12 + 1000 = 1062</code>，记进 <code>stale</code>。它的排队数字看起来最好，但那是 4 秒前的世界。</p>
+</div><div class="step" data-hl="d,w4"><div class="step-title">4. 选择</div><p><code>Decision(worker_id='w4', scores={'w0': 162, 'w3': 1062, 'w4': 102}, rejected={'w1': 'kv', 'w2': 'unhealthy'}, stale=['w3'])</code>。</p>
+</div></div></div>
+<h2 id="a1-5">易错点</h2>
+<ul>
+<li><strong>把硬约束写成大罚分。</strong> <code>score += 1e9 if kv不足</code> 在大多数时候等价，但只要另一项的权重和量级够大，不可行的 worker 就会胜出，而且日志里看不出原因。<code>test_cheap_worker_without_kv_is_never_chosen</code> 和随机 fleet 测试会抓到。</li>
+<li><strong>记录了所有失败原因或最后一个。</strong> 题目要求第一个，按固定顺序。<code>test_rejection_reason_follows_fixed_order</code>。</li>
+<li><strong>过期就剔除。</strong> 指标管道慢一点，整个池子就“没有可用 worker”，变成一次全站故障。<code>test_stale_worker_is_penalised_not_dropped</code>。</li>
+<li><strong>用 <code>&gt;=</code> 判断过期。</strong> 恰好等于 <code>max_age_s</code> 不算过期。</li>
+<li><strong>平局依赖输入顺序。</strong> <code>min(scores)</code> 在平局时返回第一个出现的，打乱输入顺序结果就变。用 <code>(score, id)</code>。</li>
+<li><strong>相信原文档的算例。</strong> 原练习文档 Drill 02 声称“延迟权重下选 A（12.1 vs 14.2）”，实际算出来 A = 12.4、B = 11.8，两种权重都选 B。<code>test_source_handbook_example_actually_picks_b_twice</code> 把它固定下来：数字要跑出来，不要抄。</li>
+</ul>
+<h2 id="a1-6">三级提示</h2>
+
+<details class="hint l1"><summary><span class="lvl">L1</span>I/O 示例与关键问题<span class="spoiler-note">方向（轻度剧透）</span></summary><div class="body"><pre><code class="language-python">ws = [Worker(&quot;w0&quot;, frozenset({&quot;qwen3&quot;}), True, 40, queue_ms=120, prefill_ms=30, decode_ms=12, observed_at=9.8),
+      Worker(&quot;w1&quot;, frozenset({&quot;qwen3&quot;}), True, 8, queue_ms=5, prefill_ms=30, decode_ms=12, observed_at=9.9),
+      Worker(&quot;w2&quot;, frozenset({&quot;qwen3&quot;}), False, 90, observed_at=9.9),
+      Worker(&quot;w3&quot;, frozenset({&quot;qwen3&quot;}), True, 64, queue_ms=20, prefill_ms=30, decode_ms=12, observed_at=6.0),
+      Worker(&quot;w4&quot;, frozenset({&quot;qwen3&quot;}), True, 64, queue_ms=60, prefill_ms=30, decode_ms=12, observed_at=9.7)]
+select(Request(&quot;qwen3&quot;, 16, now=10.0), ws, Weights())
+# Decision(worker_id='w4', scores={'w0': 162.0, 'w3': 1062.0, 'w4': 102.0},
+#          rejected={'w1': 'kv', 'w2': 'unhealthy'}, stale=['w3'])
+</code></pre>
+<h4>关键问题</h4>
+<ol>
+<li>为什么不可行的 worker 不能参与打分，哪怕加一个很大的罚分？</li>
+<li>遥测过期时，为什么“剔除”和“照常使用”都不对？</li>
+<li>怎样让平局的结果与输入顺序无关？</li>
+<li>什么样的输入应该直接报错，而不是返回 <code>None</code>？</li>
+</ol>
+</div></details>
+
+<details class="hint l2"><summary><span class="lvl">L2</span>思路与常见坑<span class="spoiler-note">拆解与常见坑（中度剧透）</span></summary><div class="body"><ul>
+<li>先校验：权重非负、<code>max_age_s</code> 非负、id 不重复。</li>
+<li>遍历 worker：按顺序检查四个约束，第一个失败就写进 <code>rejected</code> 并 <code>continue</code>。</li>
+<li>可行的算加权和；<code>now - observed_at &gt; max_age_s</code> 时加罚分并记进 <code>stale</code>。</li>
+<li><code>scores</code> 非空时用 <code>min(scores.items(), key=lambda kv: (kv[1], kv[0]))</code>。</li>
+<li><code>stale</code> 排序后返回。</li>
+<li>坑：<code>Weights</code> 是位置参数构造的，<code>Weights(0.4, 0.3, 0.2, 0.1)</code> 依次是 queue、prefill、decode、transfer。</li>
+</ul>
+</div></details>
+
+<details class="hint l3"><summary><span class="lvl">L3</span>详解：答案<span class="spoiler-note">几乎是答案（重度剧透）</span></summary><div class="body"><details class="answer"><summary>关键问题答案</summary><div class="body"><ol>
+<li>罚分和其他项在同一个数轴上，总有一组权重和负载让它被抵消；而且它把“不能”和“贵”混在一起，事后没法回答“为什么没有可用 worker”。Dynamo 的过滤结果是一个错误枚举，不是一个分数。</li>
+<li>剔除：指标管道一卡，所有 worker 同时过期，路由层自己制造了全站故障。照常使用：数字可能是满载之前的，所有请求都涌向一台“看起来很闲”的 worker（羊群效应）。折中是保守处理：仍然可选，但输给任何有新鲜数字的 worker。</li>
+<li>用 <code>(score, worker_id)</code> 作为比较键。Dynamo 在平局时均匀随机，并在需要重放时给 RNG 固定种子，两种做法都能复现，只是取舍不同。</li>
+<li>配置错误（负权重、重复 id）是调用方的 bug，静默返回会让错误配置上线；“没有可行 worker”是正常的运行时状态，返回 <code>None</code> 交给排队或拒绝逻辑。</li>
+</ol>
+</div></details></div></details>
+<h2 id="a1-7">参考解</h2>
+
+<details class="solution"><summary><span class="lvl">✓</span>solutions/a1_filter_score_pick.py<span class="spoiler-note">先自己写完、跑过测试再看</span></summary><div class="body"><div class="codebox"><div class="code-head"><span class="path">solutions/a1_filter_score_pick.py</span><span class="muted small">117 行</span><button type="button" class="btn copy">复制</button></div><pre><code class="language-python">&quot;&quot;&quot;A1 · Filter → Score → Pick — reference solution.
+
+Worker-level routing in every serious router (Dynamo&#x27;s scheduler, llm-d&#x27;s EPP, the lab router&#x27;s
+`decide.py`) has the same three stages: hard constraints build the feasible set, a cost function
+ranks only the feasible workers, and a deterministic pick returns one of them with a record of
+why the others were rejected. Dynamo names its rejection reasons in
+`lib/router/scheduler/src/filter.rs` (`WorkerEligibilityError`).
+
+Rules (all of them are tested):
+
+- Hard constraints are checked in this fixed order and the FIRST failing one is the reason:
+  `unhealthy` → `model` (request.model not in worker.models) → `tenant` (worker.tenants is not
+  None and request.tenant not in it) → `kv` (worker.free_kv_blocks &lt; request.kv_blocks).
+  A rejected worker never gets a score, however cheap it looks.
+- score = w.queue·queue_ms + w.prefill·prefill_ms + w.decode·decode_ms + w.transfer·transfer_ms.
+- Stale telemetry: a feasible worker whose `observed_at` is more than `max_age_s` before
+  `request.now` is still feasible, but `stale_penalty_ms` is added to its score and its id is
+  listed in `Decision.stale`. (Its numbers may be wrong in either direction; penalise, do not trust.)
+- Pick the lowest score; ties go to the lexicographically smallest worker_id, so the result does
+  not depend on the order of the input list.
+- No feasible worker → `Decision.worker_id is None` (the caller queues or sheds the request).
+- Negative weights, a negative `max_age_s` or duplicate worker ids raise ValueError.
+
+API
+    Worker, Request, Weights                       dataclasses (given)
+    select(request, workers, weights, max_age_s=2.0, stale_penalty_ms=1000.0) -&gt; Decision
+&quot;&quot;&quot;
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class Worker:
+    worker_id: str
+    models: frozenset
+    healthy: bool = True
+    free_kv_blocks: int = 0
+    queue_ms: float = 0.0
+    prefill_ms: float = 0.0
+    decode_ms: float = 0.0
+    transfer_ms: float = 0.0
+    observed_at: float = 0.0          # when the router last refreshed this worker&#x27;s numbers (s)
+    tenants: frozenset | None = None  # None = serves every tenant
+
+
+@dataclass(frozen=True)
+class Request:
+    model: str
+    kv_blocks: int
+    tenant: str = &quot;default&quot;
+    now: float = 0.0
+
+
+@dataclass(frozen=True)
+class Weights:
+    queue: float = 1.0
+    prefill: float = 1.0
+    decode: float = 1.0
+    transfer: float = 1.0
+
+
+@dataclass
+class Decision:
+    worker_id: str | None
+    scores: dict = field(default_factory=dict)     # feasible worker_id -&gt; score
+    rejected: dict = field(default_factory=dict)   # infeasible worker_id -&gt; reason
+    stale: list = field(default_factory=list)      # feasible workers whose telemetry was stale
+
+
+def select(request: Request, workers: list[Worker], weights: Weights, max_age_s: float = 2.0,
+           stale_penalty_ms: float = 1000.0) -&gt; Decision:
+    &quot;&quot;&quot;Filter, score and pick one worker. See the module docstring for every rule.&quot;&quot;&quot;
+    # Validate first: a negative weight would *reward* queueing, which turns the cost function
+    # into a trap that no amount of tuning will find.
+    if min(weights.queue, weights.prefill, weights.decode, weights.transfer) &lt; 0:
+        raise ValueError(&quot;weights must be non-negative&quot;)
+    if max_age_s &lt; 0:
+        raise ValueError(&quot;max_age_s must be non-negative&quot;)
+    ids = [w.worker_id for w in workers]
+    if len(set(ids)) != len(ids):
+        raise ValueError(&quot;duplicate worker_id&quot;)
+
+    d = Decision(worker_id=None)
+    for w in workers:
+        # Stage 1 · filter. The order matters only for the *reason* we log, but logging the
+        # right reason is what makes &quot;why was nothing routable?&quot; answerable at 3 a.m.
+        reason = None
+        if not w.healthy:
+            reason = &quot;unhealthy&quot;
+        elif request.model not in w.models:
+            reason = &quot;model&quot;
+        elif w.tenants is not None and request.tenant not in w.tenants:
+            reason = &quot;tenant&quot;
+        elif w.free_kv_blocks &lt; request.kv_blocks:
+            reason = &quot;kv&quot;
+        if reason:
+            d.rejected[w.worker_id] = reason
+            continue
+        # Stage 2 · score, only for feasible workers. Folding the constraints into the score as a
+        # big penalty (the &quot;1e9 trick&quot;) looks equivalent but is not: with enough weight on another
+        # term an infeasible worker wins, and the penalty hides why.
+        s = (weights.queue * w.queue_ms + weights.prefill * w.prefill_ms
+             + weights.decode * w.decode_ms + weights.transfer * w.transfer_ms)
+        if request.now - w.observed_at &gt; max_age_s:
+            # Telemetry older than the refresh budget: the worker may have filled up since. Keep
+            # it routable (dropping it would turn a slow metrics pipeline into an outage) but make
+            # it lose to any worker we have fresh numbers for.
+            s += stale_penalty_ms
+            d.stale.append(w.worker_id)
+        d.scores[w.worker_id] = s
+    if d.scores:
+        # Stage 3 · pick. (score, id) makes ties deterministic and order-independent; Dynamo
+        # breaks ties uniformly at random instead, and seeds the RNG when it needs replay.
+        d.worker_id = min(d.scores.items(), key=lambda kv: (kv[1], kv[0]))[0]
+    d.stale.sort()
+    return d</code></pre></div></div></details>
+<h2 id="a1-8">面试官追问 &amp; 对照源码</h2>
+<ul>
+<li><strong>“权重谁来定？”</strong> 不同 workload 的价值函数不同（<code>test_weights_change_the_choice</code>）：交互请求重 queue 和 prefill，批处理重 decode 效率。生产上用几套验证过的 profile 切换，或者让 contextual bandit 在 profile 之间选（E2 的离线评估），而不是让学习策略直接输出 worker id，这样硬约束永远在学习之前生效。</li>
+<li><strong>“过期遥测的阈值多少合适？”</strong> 和刷新周期绑定：lab 的 router 每秒抓一次引擎指标，阈值取 2 个周期。更好的做法是让罚分随年龄增长，或者用 router 自己的在途计数（它永远是新鲜的）修正过期的引擎数字。</li>
+<li><strong>“多个 router 副本怎么办？”</strong> 每个副本看到的状态不同，同一瞬间可能都选中同一台“最空”的 worker。Dynamo 用带温度的 softmax 采样打散（A2），并在副本之间同步预约（B1 的账本）。</li>
+<li>对照：<a class="src" href="https://github.com/ai-dynamo/dynamo/blob/681b456cc251b616a0b01662bedc9f7fb03f4286/lib/router/scheduler/src/filter.rs#L13">Dynamo 的拒绝原因枚举</a> · <a class="src" href="https://github.com/ai-dynamo/dynamo/blob/681b456cc251b616a0b01662bedc9f7fb03f4286/lib/router/worker-selection/src/reference_picker.rs#L14">DefaultWorkerPicker（平局随机、可设种子）</a>。</li>
+</ul>
+
+<nav class="pager"><span></span><a href="a2_kv_overlap_cost.html">A2 下一题 →</a></nav>
+</main>
+<aside class="outline" aria-label="outline"><div class="ttl">本页内容</div>
+<a class="o2" href="#a1-1">题面速览</a>
+<a class="o2" href="#a1-2">直觉与类比</a>
+<a class="o2" href="#a1-3">图解：三段式决策</a>
+<a class="o2" href="#a1-4">逐步演示</a>
+<a class="o2" href="#a1-5">易错点</a>
+<a class="o2" href="#a1-6">三级提示</a>
+<a class="o2" href="#a1-7">参考解</a>
+<a class="o2" href="#a1-8">面试官追问 &amp; 对照源码</a></aside>
+</div>
+<button class="theme-btn" type="button" id="theme-btn">◐ 主题</button>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/rust.min.js"></script>
+<script>
+/* ai-infra-dev-skills · shared page behaviour. Pure DOM, no dependencies, works from file:// and in print. */
+(function () {
+  "use strict";
+  var NS = "http://www.w3.org/2000/svg";
+  var BODY = document.body || document.documentElement;
+  var KEY = (BODY.getAttribute && BODY.getAttribute("data-store")) || "aids";
+  var store = {
+    get: function (k, d) { try { var v = localStorage.getItem(KEY + ":" + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set: function (k, v) { try { localStorage.setItem(KEY + ":" + k, JSON.stringify(v)); } catch (e) {} }
+  };
+  var PRINT = /[?&]print\b/.test(location.search) || window.__PRINT__;
+  function each(sel, fn, root) { Array.prototype.forEach.call((root || document).querySelectorAll(sel), fn); }
+
+  // ------------------------------------------------------------------ theme
+  function applyTheme(t) { if (t) document.documentElement.setAttribute("data-theme", t); else document.documentElement.removeAttribute("data-theme"); }
+  applyTheme(PRINT ? "light" : store.get("theme", null));
+  function initTheme() {
+    var b = document.getElementById("theme-btn"); if (!b) return;
+    b.addEventListener("click", function () {
+      var cur = document.documentElement.getAttribute("data-theme");
+      var dark = cur ? cur === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+      applyTheme(dark ? "light" : "dark"); store.set("theme", dark ? "light" : "dark");
+    });
+  }
+
+  // ------------------------------------------------------------------ flow diagrams (React-Flow style, static SVG)
+  function el(tag, attrs, parent) { var e = document.createElementNS(NS, tag); for (var k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+  function txt(parent, x, y, s, cls, anchor) { var t = el("text", { x: x, y: y, "class": cls, "text-anchor": anchor || "middle" }, parent); t.textContent = s; return t; }
+  function renderFlow(host, spec) {
+    var cfg = spec.cfg || {}, CW = cfg.cw || 200, RH = cfg.rh || 88, NW = cfg.nw || 160, PAD = 26;
+    var N = {}, maxX = 0, maxY = 0;
+    spec.nodes.forEach(function (n) {
+      var w = NW * n.w, h = n.s ? 52 : 38, x = PAD + n.c * CW, y = PAD + 14 + n.r * RH;
+      N[n.id] = { n: n, x: x, y: y, w: w, h: h, cx: x + w / 2, cy: y + h / 2 };
+      maxX = Math.max(maxX, x + w); maxY = Math.max(maxY, y + h);
+    });
+    var groups = (spec.groups || []).map(function (g) {
+      var x0 = PAD + g.c0 * CW - 14, y0 = PAD + 14 + g.r0 * RH - 28, x1 = PAD + g.c1 * CW + NW + 14, y1 = PAD + 14 + g.r1 * RH + 52 + 14;
+      maxX = Math.max(maxX, x1); maxY = Math.max(maxY, y1); return { g: g, x0: x0, y0: y0, x1: x1, y1: y1 };
+    });
+    var W = maxX + PAD, H = maxY + PAD;
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, width: W, role: "img", "aria-label": spec.title });
+    var uid = "f" + Math.random().toString(36).slice(2, 8);
+    var pat = el("pattern", { id: uid + "dot", width: 16, height: 16, patternUnits: "userSpaceOnUse" }, el("defs", {}, svg));
+    el("circle", { cx: 1, cy: 1, r: 1, "class": "f-bgdot" }, pat);
+    var bg = el("rect", { x: 0, y: 0, width: W, height: H, fill: "url(#" + uid + "dot)" }, svg);
+    groups.forEach(function (G) {
+      var gg = el("g", { "class": "f-grp" + (G.g.k ? " k-" + G.g.k : "") }, svg);
+      el("rect", { x: G.x0, y: G.y0, width: G.x1 - G.x0, height: G.y1 - G.y0, rx: 10 }, gg);
+      txt(gg, G.x0 + 10, G.y0 + 15, G.g.t, "", "start");
+    });
+    var edgeLayer = el("g", {}, svg), nodeLayer = el("g", {}, svg), topLayer = el("g", {}, svg);
+    function side(A, B) {
+      var dx = B.cx - A.cx, dy = B.cy - A.cy;
+      if (Math.abs(dx) >= Math.abs(dy) * 0.9) return dx >= 0 ? ["r", "l"] : ["l", "r"];
+      return dy >= 0 ? ["b", "t"] : ["t", "b"];
+    }
+    function port(P, s) { return s === "r" ? [P.x + P.w, P.cy] : s === "l" ? [P.x, P.cy] : s === "t" ? [P.cx, P.y] : [P.cx, P.y + P.h]; }
+    function dir(s) { return s === "r" ? [1, 0] : s === "l" ? [-1, 0] : s === "t" ? [0, -1] : [0, 1]; }
+    var nodeEdges = {};
+    spec.edges.forEach(function (e) {
+      var as = e.a.split(":"), bs = e.b.split(":"), A = N[as[0]], B = N[bs[0]];
+      var auto = side(A, B), sa = as[1] || auto[0], sb = bs[1] || auto[1];
+      var p0 = port(A, sa), p3 = port(B, sb), d0 = dir(sa), d3 = dir(sb);
+      var dist = Math.hypot(p3[0] - p0[0], p3[1] - p0[1]), off = Math.max(36, Math.min(140, dist * 0.45));
+      if (sa === sb) off = Math.max(off, 60);
+      var p1 = [p0[0] + d0[0] * off, p0[1] + d0[1] * off], p2 = [p3[0] + d3[0] * (off + 6), p3[1] + d3[1] * (off + 6)];
+      var end = [p3[0] + d3[0] * 8, p3[1] + d3[1] * 8];
+      var k = e.k ? " k-" + e.k : "", eid = as[0] + ">" + bs[0];
+      var path = el("path", { d: "M" + p0 + " C" + p1 + " " + p2 + " " + end, "class": "f-e" + k + (e.anim ? " anim" : "") + (e.dash ? " dash" : ""), "data-edge": eid }, edgeLayer);
+      // arrowhead: tip on the target port, body outside the node, drawn above the nodes
+      var bx = p3[0] + d3[0] * 9, by = p3[1] + d3[1] * 9;
+      var ah = el("path", { d: "M" + p3 + " L" + (bx + d3[1] * 4.5) + "," + (by - d3[0] * 4.5) + " L" + (bx - d3[1] * 4.5) + "," + (by + d3[0] * 4.5) + " z", "class": "f-ah" + k, "data-edge": eid }, topLayer);
+      var items = [path, ah];
+      if (e.t) {
+        var t = 0.5, mx = Math.pow(1 - t, 3) * p0[0] + 3 * Math.pow(1 - t, 2) * t * p1[0] + 3 * (1 - t) * t * t * p2[0] + t * t * t * end[0];
+        var my = Math.pow(1 - t, 3) * p0[1] + 3 * Math.pow(1 - t, 2) * t * p1[1] + 3 * (1 - t) * t * t * p2[1] + t * t * t * end[1];
+        var lg = el("g", { "class": "f-el", "data-edge": eid }, topLayer);
+        var tw = 12; for (var ci = 0; ci < e.t.length; ci++) tw += e.t.charCodeAt(ci) > 0x2E7F ? 11.5 : 6.6; tw = Math.max(24, tw);
+        var horiz = (sa === "l" || sa === "r") && (sb === "l" || sb === "r");
+        var gap = horiz ? Math.abs(end[0] - p0[0]) : Math.abs(end[1] - p0[1]);
+        if (horiz && tw > gap - 6) my = Math.min(p0[1], end[1]) - 15;
+        else if (!horiz && sa !== sb && 20 > gap - 4) mx = Math.max(p0[0], end[0]) + tw / 2 + 8;
+        el("rect", { x: mx - tw / 2, y: my - 10, width: tw, height: 18, rx: 5 }, lg);
+        txt(lg, mx, my + 3.5, e.t, "");
+        items.push(lg);
+      }
+      [as[0], bs[0]].forEach(function (id) { (nodeEdges[id] = nodeEdges[id] || []).push({ items: items, other: id === as[0] ? bs[0] : as[0] }); });
+    });
+    var nodeEls = {};
+    spec.nodes.forEach(function (n) {
+      var P = N[n.id], g = el("g", { "class": "f-node" + (n.k ? " k-" + n.k : ""), "data-node": n.id }, nodeLayer);
+      el("rect", { x: P.x, y: P.y, width: P.w, height: P.h, rx: 9, "class": "f-box" }, g);
+      txt(g, P.cx, P.y + (n.s ? 21 : 23.5), n.t, "f-t");
+      if (n.s) txt(g, P.cx, P.y + 39, n.s, "f-s");
+      [[P.x, P.cy], [P.x + P.w, P.cy], [P.cx, P.y], [P.cx, P.y + P.h]].forEach(function (h) { el("circle", { cx: h[0], cy: h[1], r: 2.6, "class": "f-handle" }, g); });
+      nodeEls[n.id] = g;
+      g.addEventListener("mouseenter", function () {
+        if (svg.classList.contains("f-step")) return;
+        svg.classList.add("f-on"); g.classList.add("hl");
+        (nodeEdges[n.id] || []).forEach(function (c) { c.items.forEach(function (x) { x.classList.add("hl"); }); nodeEls[c.other].classList.add("hl"); });
+      });
+      g.addEventListener("mouseleave", function () {
+        if (svg.classList.contains("f-step")) return;
+        svg.classList.remove("f-on"); each(".hl", function (x) { x.classList.remove("hl"); }, svg);
+      });
+    });
+    host.appendChild(svg);
+    try {   // grow the canvas to whatever was drawn (loop edges can swing outside the grid)
+      var bb = svg.getBBox(), x0 = Math.min(0, bb.x - 12), y0 = Math.min(0, bb.y - 12);
+      var x1 = Math.max(W, bb.x + bb.width + 12), y1 = Math.max(H, bb.y + bb.height + 12);
+      svg.setAttribute("viewBox", x0 + " " + y0 + " " + (x1 - x0) + " " + (y1 - y0)); svg.setAttribute("width", x1 - x0);
+      bg.setAttribute("x", x0); bg.setAttribute("y", y0); bg.setAttribute("width", x1 - x0); bg.setAttribute("height", y1 - y0);
+    } catch (err) {}
+  }
+  function initFlows() {
+    each(".flow-body[data-flow]", function (h) {
+      try { renderFlow(h, JSON.parse(h.getAttribute("data-flow"))); } catch (e) { h.textContent = "diagram error: " + e; }
+    });
+  }
+
+  // ------------------------------------------------------------------ steppers (with flow highlighting + autoplay)
+  function initStepper(root) {
+    var steps = Array.prototype.slice.call(root.querySelectorAll(":scope > .st-body > .step"));
+    if (!steps.length) return;
+    root.classList.add("js");
+    var count = root.querySelector(".st-count"), prev = root.querySelector(".st-prev"), next = root.querySelector(".st-next");
+    var play = root.querySelector(".st-play"), dotsBox = root.querySelector(".st-dots"), dia = root.querySelector(".st-diagram");
+    var seen = {}, cur = 0, timer = null;
+    var dots = steps.map(function (s, i) {
+      var b = document.createElement("button"); b.className = "st-dot"; b.type = "button"; b.textContent = String(i + 1);
+      b.title = (s.querySelector(".step-title") || {}).textContent || "";
+      b.addEventListener("click", function () { stop(); show(i); }); dotsBox.appendChild(b); return b;
+    });
+    function show(i) {
+      cur = Math.max(0, Math.min(steps.length - 1, i)); seen[cur] = true;
+      steps.forEach(function (s, j) { s.classList.toggle("active", j === cur); });
+      dots.forEach(function (d, j) { d.classList.toggle("on", j === cur); d.classList.toggle("seen", !!seen[j]); });
+      count.textContent = (cur + 1) + " / " + steps.length; prev.disabled = cur === 0; next.disabled = cur === steps.length - 1;
+      if (!dia) return;
+      var hl = (steps[cur].getAttribute("data-hl") || "").split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+      each("svg", function (svg) { svg.classList.toggle("f-step", hl.length > 0); }, dia);
+      each("[data-node]", function (n) { n.classList.toggle("hl", hl.indexOf(n.getAttribute("data-node")) >= 0); }, dia);
+      each("[data-edge]", function (e) { var ab = e.getAttribute("data-edge").split(">"); e.classList.toggle("hl", hl.indexOf(ab[0]) >= 0 && hl.indexOf(ab[1]) >= 0); }, dia);
+    }
+    function stop() { if (timer) { clearInterval(timer); timer = null; play.textContent = play.getAttribute("data-play"); } }
+    play.addEventListener("click", function () {
+      if (timer) { stop(); return; }
+      if (cur === steps.length - 1) show(0);
+      play.textContent = play.getAttribute("data-pause");
+      timer = setInterval(function () { if (cur >= steps.length - 1) stop(); else show(cur + 1); }, 2600);
+    });
+    prev.addEventListener("click", function () { stop(); show(cur - 1); });
+    next.addEventListener("click", function () { stop(); show(cur + 1); });
+    root.setAttribute("tabindex", "0");
+    root.addEventListener("keydown", function (e) {
+      if (e.target !== root) return;
+      if (e.key === "ArrowRight") { stop(); show(cur + 1); e.preventDefault(); }
+      if (e.key === "ArrowLeft") { stop(); show(cur - 1); e.preventDefault(); }
+    });
+    show(0);
+  }
+
+  // ------------------------------------------------------------------ tabs, copy, scroll-spy, progress
+  function initTabs() {
+    each(".tabs", function (t) {
+      var btns = t.querySelectorAll(":scope > .tab-heads > .tab-btn"), panes = t.querySelectorAll(":scope > .tab-pane");
+      Array.prototype.forEach.call(btns, function (b, i) {
+        b.addEventListener("click", function () {
+          Array.prototype.forEach.call(btns, function (x, j) { x.classList.toggle("on", i === j); });
+          Array.prototype.forEach.call(panes, function (x, j) { x.classList.toggle("on", i === j); });
+        });
+      });
+    });
+  }
+  function initCopy() {
+    each(".codebox .copy", function (b) {
+      b.addEventListener("click", function () {
+        var code = b.closest(".codebox").querySelector("code").innerText, label = b.textContent;
+        var done = function () { b.textContent = BODY.getAttribute("data-copied") || "✓"; setTimeout(function () { b.textContent = label; }, 1200); };
+        if (navigator.clipboard) navigator.clipboard.writeText(code).then(done, function () {}); else done();
+      });
+    });
+  }
+  function initSpy() {
+    var links = Array.prototype.slice.call(document.querySelectorAll(".sidebar a[href^='#'], .outline a[href^='#']"));
+    if (!links.length) return;
+    var targets = links.map(function (a) { return document.getElementById(decodeURIComponent(a.getAttribute("href").slice(1))); });
+    function onScroll() {
+      var best = -1;
+      targets.forEach(function (t, i) { if (t && t.getBoundingClientRect().top < 130) best = i; });
+      var id = best >= 0 && targets[best] ? targets[best].id : null;
+      links.forEach(function (a) { a.classList.toggle("cur", !!id && a.getAttribute("href") === "#" + id); });
+    }
+    addEventListener("scroll", onScroll, { passive: true }); onScroll();
+  }
+  function initProgress() {
+    var done = store.get("done", {}) || {};
+    var box = document.getElementById("done-box");
+    if (box) {
+      var id = box.getAttribute("data-id"); box.checked = !!done[id];
+      box.addEventListener("change", function () { var d = store.get("done", {}) || {}; if (box.checked) d[id] = true; else delete d[id]; store.set("done", d); });
+    }
+    each(".sidebar a[data-id]", function (a) { a.classList.toggle("done", !!done[a.getAttribute("data-id")]); });
+    var cards = document.querySelectorAll(".card[data-id]");
+    if (!cards.length) return;
+    function refresh() {
+      var d = store.get("done", {}) || {}, n = 0, mins = 0, total = 0;
+      Array.prototype.forEach.call(cards, function (c) {
+        var m = +c.getAttribute("data-min") || 0, on = !!d[c.getAttribute("data-id")]; total += m;
+        c.classList.toggle("done", on); var cb = c.querySelector("input.chk"); if (cb) cb.checked = on;
+        if (on) { n += 1; mins += m; }
+      });
+      var bar = document.getElementById("prog-bar"), t = document.getElementById("prog-text");
+      if (bar) bar.style.width = (100 * n / cards.length).toFixed(1) + "%";
+      if (t) t.textContent = (t.getAttribute("data-fmt") || "{n} / {N} · {m} / {M} min")
+        .replace("{n}", n).replace("{N}", cards.length).replace("{m}", mins).replace("{M}", total);
+    }
+    each("input.chk", function (cb) {
+      cb.addEventListener("click", function (e) { e.stopPropagation(); });
+      cb.addEventListener("change", function () {
+        var d = store.get("done", {}) || {}, id = cb.closest(".card").getAttribute("data-id");
+        if (cb.checked) d[id] = true; else delete d[id]; store.set("done", d); refresh();
+      });
+    });
+    refresh();
+  }
+
+  function boot() {
+    initTheme(); initFlows(); each(".stepper", initStepper); initTabs(); initCopy(); initSpy(); initProgress();
+    if (window.hljs) each("pre code[class*='language-']", function (c) { try { window.hljs.highlightElement(c); } catch (e) {} });
+    if (PRINT) each("details", function (d) { d.open = true; });
+    document.documentElement.setAttribute("data-ready", "1");
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
+})();
+
+</script>
+</body>
+</html>

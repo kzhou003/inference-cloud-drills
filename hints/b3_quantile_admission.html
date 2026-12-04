@@ -1,0 +1,794 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B3 · 输出长度分位数预留：收缩分位数、覆盖率检验、预留门</title>
+
+<style>
+/* ai-infra-dev-skills · shared page styles (reports, knowledge pages, hint pages). No dependencies. */
+:root {
+  --bg: #f7f6f2; --surface: #ffffff; --surface-2: #f0eee8; --border: #dedad0;
+  --text: #22211e; --muted: #6b675e; --accent: #2f6fdb; --accent-soft: #e3ecfb;
+  --code-bg: #f3f1ea; --hl: #ffb020; --hl-soft: #fff1d6;
+  --l1: #2e8b57; --l1-soft: #e4f3ea; --l2: #b7791f; --l2-soft: #fbf0dc; --l3: #c0392b; --l3-soft: #fbe5e2;
+  --ok: #2e8b57; --bad: #c0392b; --warn: #b7791f; --idea: #7a4fc4;
+  --tk-kw: #8a3ab9; --tk-str: #2f7d32; --tk-num: #b5541c; --tk-com: #8a867c; --tk-fn: #2457b8; --tk-type: #0f7b8a;
+  --shadow: 0 1px 2px rgba(0,0,0,.05), 0 2px 8px rgba(0,0,0,.04); --radius: 10px;
+  --font: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei",
+          system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "JetBrains Mono", "SFMono-Regular", "Cascadia Code", Menlo, Consolas, "Noto Sans Mono CJK SC", monospace;
+  --left: 268px; --right: 220px; color-scheme: light;
+  /* diagram palette */
+  --f-dot: #d9d5cb; --f-acc: #2f6fdb; --f-acc-bg: #e3ecfb; --f-warn: #b7791f; --f-warn-bg: #fbf0dc; --f-pass: #2e8b57;
+  --f-pass-bg: #e4f3ea; --f-vio: #7a4fc4; --f-vio-bg: #efe8fb; --f-teal: #0f7b8a; --f-teal-bg: #e0f2f4;
+  --f-todo: #c0392b; --f-todo-bg: #fbe5e2;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #17181b; --surface: #1f2125; --surface-2: #26282d; --border: #363a41; --text: #e6e4df; --muted: #a19d94;
+  --accent: #7aa7ff; --accent-soft: #23314d; --code-bg: #1b1d21; --hl: #ffc14d; --hl-soft: #3a2f14;
+  --l1: #5cc98b; --l1-soft: #1d3327; --l2: #e6b25c; --l2-soft: #3a2f1b; --l3: #f08070; --l3-soft: #3d2320;
+  --ok: #5cc98b; --bad: #f08070; --warn: #e6b25c; --idea: #b79cf0;
+  --tk-kw: #d19ef0; --tk-str: #8fd18f; --tk-num: #f0a35e; --tk-com: #7f7b73; --tk-fn: #8cb4ff; --tk-type: #5cc9d6;
+  --shadow: 0 1px 2px rgba(0,0,0,.4); color-scheme: dark;
+  --f-dot: #30333a; --f-acc: #7aa7ff; --f-acc-bg: #23314d; --f-warn: #e6b25c; --f-warn-bg: #3a2f1b; --f-pass: #5cc98b;
+  --f-pass-bg: #1d3327; --f-vio: #b79cf0; --f-vio-bg: #2c2440; --f-teal: #5cc9d6; --f-teal-bg: #163238;
+  --f-todo: #f08070; --f-todo-bg: #3d2320; } }
+:root[data-theme="dark"] {
+  --bg: #17181b; --surface: #1f2125; --surface-2: #26282d; --border: #363a41; --text: #e6e4df; --muted: #a19d94;
+  --accent: #7aa7ff; --accent-soft: #23314d; --code-bg: #1b1d21; --hl: #ffc14d; --hl-soft: #3a2f14;
+  --l1: #5cc98b; --l1-soft: #1d3327; --l2: #e6b25c; --l2-soft: #3a2f1b; --l3: #f08070; --l3-soft: #3d2320;
+  --ok: #5cc98b; --bad: #f08070; --warn: #e6b25c; --idea: #b79cf0;
+  --tk-kw: #d19ef0; --tk-str: #8fd18f; --tk-num: #f0a35e; --tk-com: #7f7b73; --tk-fn: #8cb4ff; --tk-type: #5cc9d6;
+  --shadow: 0 1px 2px rgba(0,0,0,.4); color-scheme: dark;
+  --f-dot: #30333a; --f-acc: #7aa7ff; --f-acc-bg: #23314d; --f-warn: #e6b25c; --f-warn-bg: #3a2f1b; --f-pass: #5cc98b;
+  --f-pass-bg: #1d3327; --f-vio: #b79cf0; --f-vio-bg: #2c2440; --f-teal: #5cc9d6; --f-teal-bg: #163238;
+  --f-todo: #f08070; --f-todo-bg: #3d2320; }
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: 16px; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15.5px/1.78 var(--font); overflow-x: hidden; }
+a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+.muted { color: var(--muted); } .small { font-size: 13px; }
+.btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px;
+  padding: 3px 10px; font: inherit; font-size: 13px; cursor: pointer; line-height: 1.5; }
+.btn:hover:not(:disabled) { border-color: var(--accent); } .btn:disabled { opacity: .4; cursor: default; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* ---------- layout: left nav · content · right outline (code-wiki style) ---------- */
+.layout { display: grid; grid-template-columns: var(--left) minmax(0, 1fr); }
+.layout.has-right { grid-template-columns: var(--left) minmax(0, 1fr) var(--right); }
+.sidebar, .outline { position: sticky; top: 0; height: 100vh; height: 100dvh; overflow-y: auto; scrollbar-width: thin; }
+.sidebar { border-right: 1px solid var(--border); padding: 18px 10px 40px 16px; font-size: 13.2px; }
+.sidebar .brand { display: block; font-weight: 800; font-size: 15px; margin: 0 0 12px 6px; color: var(--text); }
+.sidebar a { display: block; padding: 2px 8px; border-radius: 6px; color: var(--text); line-height: 1.5; }
+.sidebar a:hover, .outline a:hover { background: var(--surface-2); text-decoration: none; }
+.sidebar .nav-group { margin: 14px 0 2px 8px; font-size: 11.5px; font-weight: 700; letter-spacing: .06em; color: var(--muted); text-transform: uppercase; }
+.sidebar a.nav-l2 { font-weight: 650; margin-top: 6px; }
+.sidebar a.nav-l3 { padding-left: 20px; color: var(--muted); font-size: 12.6px; }
+.sidebar a.cur, .outline a.cur { background: var(--accent-soft); color: var(--accent); }
+.sidebar a .nid { font: 700 12px var(--mono); color: var(--accent); margin-right: 6px; }
+.sidebar a.done .nid::after { content: " ✓"; color: var(--ok); }
+.outline { border-left: 1px solid var(--border); padding: 22px 12px 40px; font-size: 12.6px; }
+.outline .ttl { font-weight: 700; color: var(--muted); font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; margin: 0 0 8px 6px; }
+.outline a { display: block; padding: 2px 6px; border-radius: 6px; color: var(--muted); line-height: 1.45; }
+.outline a.o3 { padding-left: 16px; }
+main { max-width: 940px; padding: 28px 40px 90px; min-width: 0; }
+.cover { padding: 30px 0 14px; border-bottom: 1px solid var(--border); margin-bottom: 10px; }
+.cover .kicker { font: 700 12px var(--mono); letter-spacing: .12em; color: var(--accent); text-transform: uppercase; }
+.cover h1 { font-size: 33px; line-height: 1.25; margin: 10px 0 10px; letter-spacing: -.01em; }
+.cover .lede { color: var(--muted); margin: 6px 0; font-size: 16px; }
+.cover .meta { font: 12.5px var(--mono); color: var(--muted); }
+.pager { display: flex; justify-content: space-between; gap: 12px; margin: 48px 0 0; padding-top: 14px; border-top: 1px solid var(--border); }
+.theme-btn { position: fixed; right: 16px; bottom: 16px; z-index: 20; border: 1px solid var(--border); background: var(--surface);
+  color: var(--text); border-radius: 999px; padding: 6px 12px; font: 13px var(--font); cursor: pointer; box-shadow: var(--shadow); }
+
+/* ---------- typography ---------- */
+h2 { font-size: 25px; margin: 60px 0 12px; padding-top: 10px; border-top: 2px solid var(--text); letter-spacing: -.01em; }
+h3 { font-size: 19px; margin: 34px 0 8px; } h4 { font-size: 16px; margin: 22px 0 6px; }
+p, li { text-wrap: pretty; }
+code { font: 0.88em var(--mono); background: var(--code-bg); padding: 1px 5px; border-radius: 5px; overflow-wrap: anywhere; }
+pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; overflow-x: auto; line-height: 1.55; }
+pre code { background: none; padding: 0; font-size: 12.8px; overflow-wrap: normal; }
+a.src { font: 0.86em var(--mono); background: var(--accent-soft); padding: 1px 6px; border-radius: 5px; overflow-wrap: anywhere; }
+a.src::after { content: " ↗"; font-size: .85em; }
+.table-wrap { overflow-x: auto; margin: 12px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; background: var(--surface); }
+th, td { border: 1px solid var(--border); padding: 6px 10px; vertical-align: top; text-align: left; }
+th { background: var(--surface-2); font-weight: 650; }
+th:first-child, td:first-child { min-width: 5.5em; }
+blockquote { margin: 12px 0; padding: 4px 14px; border-left: 3px solid var(--border); color: var(--muted); }
+hr { border: 0; border-top: 1px solid var(--border); margin: 28px 0; }
+
+/* ---------- callouts ---------- */
+.callout { margin: 16px 0; padding: 10px 16px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--border); border-left-width: 4px; }
+.callout > :first-child { margin-top: 4px; } .callout > :last-child { margin-bottom: 4px; }
+.callout-title { font-weight: 700; margin-bottom: 2px; }
+.callout.key, .callout.info { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.callout.key > .callout-title, .callout.info > .callout-title { color: var(--accent); }
+.callout.warn { border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--surface)); }
+.callout.warn > .callout-title { color: var(--warn); }
+.callout.ok { border-left-color: var(--ok); background: color-mix(in srgb, var(--ok) 7%, var(--surface)); }
+.callout.idea { border-left-color: var(--idea); background: color-mix(in srgb, var(--idea) 7%, var(--surface)); }
+.callout.idea > .callout-title { color: var(--idea); }
+.callout.analogy { border-left-color: #d9822b; background: color-mix(in srgb, #d9822b 7%, var(--surface)); }
+.callout.analogy > .callout-title { color: #b8691c; }
+
+/* ---------- hints / answers / solutions ---------- */
+details.hint, details.solution { margin: 12px 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+details.hint > summary, details.solution > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 10px; padding: 8px 14px; font-weight: 650; border-radius: var(--radius); }
+details > summary::-webkit-details-marker { display: none; }
+details.hint > summary::after, details.solution > summary::after { content: "▸"; margin-left: auto; color: var(--muted); }
+details[open].hint > summary::after, details[open].solution > summary::after { content: "▾"; }
+details[open].hint > summary, details[open].solution > summary { border-bottom: 1px solid var(--border); border-radius: var(--radius) var(--radius) 0 0; }
+details.hint > .body, details.solution > .body { padding: 6px 16px 14px; }
+.lvl { display: inline-block; border-radius: 6px; padding: 0 8px; font-size: 12px; font-weight: 700; color: #fff; }
+details.hint.l1 > summary { background: var(--l1-soft); } details.hint.l1 .lvl { background: var(--l1); }
+details.hint.l2 > summary { background: var(--l2-soft); } details.hint.l2 .lvl { background: var(--l2); }
+details.hint.l3 > summary { background: var(--l3-soft); } details.hint.l3 .lvl { background: var(--l3); }
+details.solution > summary { background: var(--l3-soft); } details.solution .lvl { background: var(--l3); }
+.spoiler-note { font-size: 12px; color: var(--muted); font-weight: 400; }
+details.answer { margin: 10px 0; border: 1px dashed var(--border); border-radius: 8px; background: var(--surface); }
+details.answer > summary { cursor: pointer; padding: 6px 12px; color: var(--accent); font-size: 14px; }
+details.answer > .body { padding: 2px 14px 10px; }
+
+/* ---------- code boxes ---------- */
+.codebox { margin: 14px 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--code-bg); }
+.code-head { display: flex; align-items: center; gap: 10px; padding: 5px 10px; background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: 12.5px; }
+.code-head .path { font-family: var(--mono); font-weight: 600; } .code-head .btn { margin-left: auto; padding: 1px 8px; font-size: 12px; }
+.codebox pre { margin: 0; border: 0; border-radius: 0; max-height: 560px; }
+.hljs-keyword, .hljs-built_in { color: var(--tk-kw); } .hljs-string { color: var(--tk-str); } .hljs-number { color: var(--tk-num); }
+.hljs-comment { color: var(--tk-com); font-style: italic; } .hljs-title, .hljs-title.function_ { color: var(--tk-fn); }
+.hljs-type, .hljs-class .hljs-title { color: var(--tk-type); } .hljs-meta { color: var(--warn); }
+
+/* ---------- stepper (step-through animation) ---------- */
+.stepper { margin: 18px 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.stepper > .st-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 12px; background: var(--surface-2); border-bottom: 1px solid var(--border); border-radius: var(--radius) var(--radius) 0 0; }
+.stepper .st-title { font-weight: 650; } .stepper .st-count { color: var(--muted); font: 13px var(--mono); }
+.stepper .st-ctrl { margin-left: auto; display: flex; gap: 6px; }
+.stepper .st-dots { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 12px 0; }
+.stepper .st-dot { width: 26px; height: 22px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font: 11px var(--mono); cursor: pointer; padding: 0; }
+.stepper .st-dot.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.stepper .st-dot.seen:not(.on) { border-color: var(--accent); color: var(--accent); }
+.stepper .st-diagram { padding: 10px 12px 0; } .stepper .st-diagram figure.flow { margin: 0; box-shadow: none; }
+.stepper .step { padding: 8px 16px 12px; }
+.stepper .step > .step-title { font-weight: 650; margin: 4px 0 6px; color: var(--accent); }
+.stepper.js .step { display: none; } .stepper.js .step.active { display: block; animation: fadein .22s ease; }
+.stepper:not(.js) .step + .step { border-top: 1px dashed var(--border); }
+@keyframes fadein { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+
+/* ---------- tabs ---------- */
+.tabs { margin: 14px 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.tab-heads { display: flex; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--border); background: var(--surface-2); border-radius: var(--radius) var(--radius) 0 0; }
+.tab-btn { border: 1px solid transparent; border-bottom: 0; background: none; color: var(--muted); padding: 4px 12px; border-radius: 8px 8px 0 0; font: inherit; font-size: 13.5px; cursor: pointer; }
+.tab-btn.on { background: var(--surface); border-color: var(--border); color: var(--text); font-weight: 650; margin-bottom: -1px; }
+.tab-pane { display: none; padding: 4px 16px 10px; } .tab-pane.on { display: block; }
+
+/* ---------- cells ---------- */
+.cells { display: inline-flex; flex-wrap: wrap; gap: 3px; vertical-align: middle; }
+.cell { display: inline-block; min-width: 24px; padding: 0 5px; text-align: center; border: 1px solid var(--border); border-radius: 5px; font: 12px/20px var(--mono); background: var(--surface); }
+.cell.t { background: var(--f-acc-bg); border-color: var(--f-acc); } .cell.h { background: var(--f-vio-bg); border-color: var(--f-vio); }
+.cell.w { background: var(--f-teal-bg); border-color: var(--f-teal); } .cell.on { background: var(--hl-soft); border-color: var(--hl); font-weight: 700; }
+.cell.off { opacity: .45; } .cell.bad { background: var(--l3-soft); border-color: var(--bad); color: var(--bad); }
+.cell.ok { background: var(--l1-soft); border-color: var(--ok); color: var(--ok); } .cell.gap { border-style: dashed; }
+
+/* ---------- hub cards / progress ---------- */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 12px 0 8px; }
+.card { display: block; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 10px 14px; color: var(--text); box-shadow: var(--shadow); }
+.card:hover { border-color: var(--accent); text-decoration: none; }
+.card .cid { font: 700 12.5px var(--mono); color: var(--accent); } .card .cmeta { color: var(--muted); font-size: 12px; }
+.card .ctitle { font-weight: 650; margin: 2px 0 6px; line-height: 1.45; }
+.card .clinks { font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.card.done { border-color: var(--ok); } .card.done .cid::after { content: " ✓"; color: var(--ok); }
+.progress { height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin: 8px 0 4px; }
+.progress > div { height: 100%; width: 0; background: var(--ok); transition: width .3s; }
+.done-row { display: flex; align-items: center; gap: 8px; margin: 10px 0; font-size: 14px; }
+
+/* ---------- React-Flow-style diagrams ---------- */
+figure.flow { margin: 16px 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); overflow: hidden; }
+.flow-head { display: flex; align-items: baseline; gap: 10px; padding: 7px 12px; font-weight: 700; font-size: 14px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.flow-hint { margin-left: auto; font-weight: 400; font-size: 11.5px; color: var(--muted); }
+.flow-body { overflow-x: auto; }
+.flow-body svg { display: block; margin: 0 auto; max-width: 100%; height: auto; font-family: var(--font); }
+figure.flow figcaption { padding: 7px 12px 9px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); }
+.f-bgdot { fill: var(--f-dot); }
+.f-node rect.f-box { fill: var(--surface); stroke: var(--border); stroke-width: 1.3; filter: drop-shadow(0 1px 1.5px rgba(10,20,40,.10)); transition: stroke-width .15s, opacity .2s; }
+.f-node text.f-t { fill: var(--text); font-size: 13px; font-weight: 650; }
+.f-node text.f-s { fill: var(--muted); font-size: 11px; font-family: var(--mono); }
+.f-node .f-handle { fill: var(--surface); stroke: var(--muted); stroke-width: 1.2; }
+.f-node.k-acc rect.f-box { fill: var(--f-acc-bg); stroke: var(--f-acc); } .f-node.k-warn rect.f-box { fill: var(--f-warn-bg); stroke: var(--f-warn); }
+.f-node.k-pass rect.f-box { fill: var(--f-pass-bg); stroke: var(--f-pass); } .f-node.k-vio rect.f-box { fill: var(--f-vio-bg); stroke: var(--f-vio); }
+.f-node.k-teal rect.f-box { fill: var(--f-teal-bg); stroke: var(--f-teal); } .f-node.k-todo rect.f-box { fill: var(--f-todo-bg); stroke: var(--f-todo); }
+.f-node.k-dark rect.f-box { fill: var(--text); stroke: var(--text); } .f-node.k-dark text { fill: var(--bg) !important; }
+.f-node.k-ghost rect.f-box { fill: none; stroke-dasharray: 4 3; }
+.f-grp rect { fill: none; stroke: var(--border); stroke-width: 1.4; stroke-dasharray: 6 4; }
+.f-grp text { fill: var(--muted); font-size: 11.5px; font-family: var(--mono); }
+.f-grp.k-acc rect { fill: var(--f-acc-bg); fill-opacity: .35; stroke: var(--f-acc); } .f-grp.k-warn rect { fill: var(--f-warn-bg); fill-opacity: .45; stroke: var(--f-warn); }
+.f-grp.k-pass rect { fill: var(--f-pass-bg); fill-opacity: .45; stroke: var(--f-pass); } .f-grp.k-vio rect { fill: var(--f-vio-bg); fill-opacity: .45; stroke: var(--f-vio); }
+.f-grp.k-teal rect { fill: var(--f-teal-bg); fill-opacity: .45; stroke: var(--f-teal); } .f-grp.k-todo rect { fill: var(--f-todo-bg); fill-opacity: .45; stroke: var(--f-todo); }
+.f-e { fill: none; stroke: var(--muted); stroke-width: 1.6; transition: opacity .2s; }
+.f-e.k-acc { stroke: var(--f-acc); } .f-e.k-warn { stroke: var(--f-warn); } .f-e.k-pass { stroke: var(--f-pass); }
+.f-e.k-vio { stroke: var(--f-vio); } .f-e.k-teal { stroke: var(--f-teal); } .f-e.k-todo { stroke: var(--f-todo); }
+.f-ah { fill: var(--muted); transition: opacity .2s; } .f-ah.k-acc { fill: var(--f-acc); } .f-ah.k-warn { fill: var(--f-warn); } .f-ah.k-pass { fill: var(--f-pass); }
+.f-ah.k-vio { fill: var(--f-vio); } .f-ah.k-teal { fill: var(--f-teal); } .f-ah.k-todo { fill: var(--f-todo); }
+.f-e.dash { stroke-dasharray: 5 4; }
+.f-e.anim, .st-diagram svg.f-step .f-e.hl { stroke-dasharray: 6 4; animation: fdash .9s linear infinite; }
+@keyframes fdash { to { stroke-dashoffset: -20; } }
+@media (prefers-reduced-motion: reduce) { .f-e.anim, .st-diagram svg.f-step .f-e.hl { animation: none; } }
+.f-el rect { fill: var(--surface); stroke: var(--border); } .f-el text { fill: var(--text); font-size: 11px; font-family: var(--mono); }
+svg.f-on .f-e:not(.hl), svg.f-on .f-el:not(.hl), svg.f-on .f-ah:not(.hl), svg.f-step .f-e:not(.hl), svg.f-step .f-ah:not(.hl), svg.f-step .f-el:not(.hl) { opacity: .15; }
+svg.f-on .f-node:not(.hl), svg.f-step .f-node:not(.hl) { opacity: .35; }
+svg .f-node.hl rect.f-box { stroke-width: 2.6; }
+svg.f-step .f-node.hl rect.f-box { stroke: var(--hl); stroke-width: 3; }
+
+/* ---------- responsive / print ---------- */
+@media (max-width: 1180px) { .layout.has-right { grid-template-columns: var(--left) minmax(0, 1fr); } .outline { display: none; } }
+@media (max-width: 900px) {
+  .layout, .layout.has-right { display: block; } .sidebar, .outline { display: none; }
+  main { padding: 16px 16px 80px; } .cover h1 { font-size: 26px; } h2 { font-size: 22px; }
+}
+@media print {
+  .sidebar, .outline, .theme-btn, .flow-hint, .st-ctrl, .st-dots, .pager, .code-head .btn, .done-row, .progress, #prog-text { display: none !important; }
+  .layout, .layout.has-right { display: block; } main { max-width: none; padding: 0; }
+  body { font-size: 12.5px; background: #fff; }
+  h2 { break-before: page; margin-top: 0; } h3, h4 { break-after: avoid; }
+  .page-break { break-before: page; }
+  figure.flow, .callout, table, .stepper .step, details.answer { break-inside: avoid; }
+  .codebox pre { max-height: none !important; overflow: visible !important; white-space: pre-wrap; word-break: break-all; }
+  .stepper.js .step { display: block !important; border-top: 1px dashed var(--border); }
+  a.src::after { content: ""; }
+  .f-e.anim { animation: none; }
+}
+
+</style>
+</head>
+<body data-store="inference-cloud-drills" data-copied="已复制">
+<div class="layout has-right">
+<nav class="sidebar" aria-label="nav"><a class="brand" href="../index.html">Inference Cloud Drills</a>
+<div class="nav-group">领域知识</div>
+<a class="nav-l3" href="../knowledge/overview.html">总览：把推理云看成三条闭环</a>
+<a class="nav-l3" href="../knowledge/routing-and-engine.html">路由与引擎：围绕 KV 的两层调度</a>
+<a class="nav-l3" href="../knowledge/operations.html">运营与发布：衡量、诊断、比较、换版本</a>
+<a class="nav-l3" href="../knowledge/learning-loop.html">学习闭环：从日志到上线</a>
+<div class="nav-group">Track A · 路由</div>
+<a class="nav-l3" data-id="A1" href="../hints/a1_filter_score_pick.html"><span class="nid">A1</span>Filter → Score → Pick：可行集、拒绝原因、过期遥测</a>
+<a class="nav-l3" data-id="A2" href="../hints/a2_kv_overlap_cost.html"><span class="nid">A2</span>KV-aware 成本：链式前缀哈希、衰减的 overlap credit、softmax 选择</a>
+<a class="nav-l3" data-id="A3" href="../hints/a3_session_affinity.html"><span class="nid">A3</span>会话软亲和：TTL 绑定、流式 lease、spill 与 failover</a>
+<div class="nav-group">Track B · 引擎与 KV</div>
+<a class="nav-l3" data-id="B1" href="../hints/b1_reservation_ledger.html"><span class="nid">B1</span>原子准入账本：预留、lease 过期回收、epoch fencing</a>
+<a class="nav-l3" data-id="B2" href="../hints/b2_iteration_scheduler.html"><span class="nid">B2</span>vLLM v1 调度一步：running 优先、长 prefill 上限、chunked prefill、抢占</a>
+<a class="nav-l3 cur" data-id="B3" href="../hints/b3_quantile_admission.html"><span class="nid">B3</span>输出长度分位数预留：收缩分位数、覆盖率检验、预留门</a>
+<a class="nav-l3" data-id="B4" href="../hints/b4_engine_config_fit.html"><span class="nid">B4</span>引擎配置校验与显存可行性</a>
+<div class="nav-group">Track C · SLO、容量与成本</div>
+<a class="nav-l3" data-id="C1" href="../hints/c1_request_timeline_goodput.html"><span class="nid">C1</span>请求时间线：延迟分解、goodput 口径、截断检测</a>
+<a class="nav-l3" data-id="C2" href="../hints/c2_capacity_plan.html"><span class="nid">C2</span>容量规划：Little&#x27;s Law、KV、N+1 与 surge、P/D 盈亏平衡</a>
+<a class="nav-l3" data-id="C3" href="../hints/c3_cost_levers.html"><span class="nid">C3</span>成本杠杆：cost per good、前缀复用、量化余量、投机解码</a>
+<div class="nav-group">Track D · 诊断与发布</div>
+<a class="nav-l3" data-id="D1" href="../hints/d1_bottleneck_diagnosis.html"><span class="nid">D1</span>证据驱动的瓶颈诊断</a>
+<a class="nav-l3" data-id="D2" href="../hints/d2_pareto_config_select.html"><span class="nid">D2</span>噪声下的约束 + Pareto 配置选择</a>
+<a class="nav-l3" data-id="D3" href="../hints/d3_drain_lifecycle.html"><span class="nid">D3</span>Worker drain 状态机与 admission fence</a>
+<a class="nav-l3" data-id="D4" href="../hints/d4_canary_analysis.html"><span class="nid">D4</span>Canary 判定：Argo 的 metric 评估 + 推理 SLO 测量</a>
+<div class="nav-group">Track E · 学习闭环</div>
+<a class="nav-l3" data-id="E1" href="../hints/e1_experience_gate.html"><span class="nid">E1</span>Experience 数据闸门：join、泄漏、合法动作、截尾</a>
+<a class="nav-l3" data-id="E2" href="../hints/e2_off_policy_eval.html"><span class="nid">E2</span>离线策略评估：IPS、SNIPS、DR、ESS 与拒绝</a></nav>
+<main>
+<header class="cover"><div class="kicker">B3 · Track B · 引擎与 KV · 50 分钟 · 中</div><h1>B3 · 输出长度分位数预留：收缩分位数、覆盖率检验、预留门</h1><p class="lede">到达时不知道一个请求会生成多少 token。按上限预留太浪费，不预留会抢占；按预测输出长度的分位数预留，是两者之间可调的旋钮，前提是这个分位数真的校准过。</p><p class="small">文件: <a href="https://github.com/kzhou003/inference-cloud-drills/blob/main/mine/b3_quantile_admission.py"><code>mine/b3_quantile_admission.py</code></a> <span class="muted small">你的代码</span> · <a href="https://github.com/kzhou003/inference-cloud-drills/blob/main/tests/test_b3_quantile_admission.py"><code>tests/test_b3_quantile_admission.py</code></a> <span class="muted small">测试</span> · <a href="https://github.com/kzhou003/inference-cloud-drills/blob/main/solutions/b3_quantile_admission.py"><code>solutions/b3_quantile_admission.py</code></a> <span class="muted small">参考解</span></p><label class="done-row"><input type="checkbox" id="done-box" data-id="B3"> 我已完成这道题</label></header>
+<h2 id="b3-1">题面速览</h2>
+<ul>
+<li><strong>在系统中的位置</strong>：准入时为每个请求预留 <code>prompt + q_p(OSL | task)</code> 个 KV token（URSA 的 quantile reservation；lab router 的 <code>Decider.reserve_for</code>）。分位数表由离线训练得到，过了覆盖率检验才能上线。</li>
+<li><strong>你要实现</strong>：<code>fit_table</code>、<code>coverage</code>、<code>passes</code>、<code>reserve_tokens</code>、<code>Gate.admit / release</code>。<code>quantile</code>（线性插值）和 <code>Gate</code> 的构造与 <code>reserved</code> 已经给出。</li>
+<li><strong>难点在这几条规则</strong>：
+<ol>
+<li>每个任务的分位数向总体分位数收缩，权重 <code>w = n / (n + n0)</code>。</li>
+<li>覆盖率按任务统计；没见过的任务用 <code>&quot;*&quot;</code> 行。</li>
+<li>检验是<strong>单侧</strong>的，并考虑样本量：只有 <code>cov + 1.645·sqrt(q(1−q)/n) &lt; q − tol</code> 才失败；覆盖过度永远不失败。</li>
+<li>预留 = isl + min(上限, 预测分位数)，向上取整。</li>
+<li>预留门：空门永远放行一个请求，哪怕它比整个预算还大。</li>
+</ol>
+</li>
+</ul>
+<p><strong>验收要点</strong>：收缩权重 · n0 = 0 时不收缩 · 空样本报错 · 留出集上 p90 覆盖率接近 0.9 · 未知任务走总体行 · 检验单侧且看样本量 · 预留不超上限并向上取整 · 门的预算与超大请求</p>
+<h2 id="b3-2">直觉与类比</h2>
+
+<div class="callout analogy"><div class="callout-title">类比 · 给宾客订酒店房间</div><p>你知道每位客人几点到（prompt 长度），不知道他住几晚（输出长度）。按“最多住一个月”（上限）给每人留房，酒店大半空着；完全不留，客人赖着不走时只能把别人赶出去（抢占）。按“这类客人 90% 住不超过 N 晚”留房，大部分时候刚好。但“90%”这个数字要用另一批客人验证过才算数；某一类客人只来过 19 位时，79% 和 90% 的差距可能只是运气。</p>
+</div>
+<h2 id="b3-3">图解：从数据到准入</h2>
+
+<figure class="flow"><div class="flow-head">分位数预留的流水线<span class="flow-hint">悬停节点查看连接</span></div><div class="flow-body" data-flow="{&quot;title&quot;: &quot;分位数预留的流水线&quot;, &quot;nodes&quot;: [{&quot;id&quot;: &quot;data&quot;, &quot;c&quot;: 0.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;(task, osl) 样本&quot;, &quot;s&quot;: &quot;训练段&quot;, &quot;k&quot;: &quot;dark&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;fit&quot;, &quot;c&quot;: 1.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;fit_table&quot;, &quot;s&quot;: &quot;按任务收缩&quot;, &quot;k&quot;: &quot;acc&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;test&quot;, &quot;c&quot;: 2.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;coverage + passes&quot;, &quot;s&quot;: &quot;留出段，单侧检验&quot;, &quot;k&quot;: &quot;warn&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;res&quot;, &quot;c&quot;: 3.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;reserve_tokens&quot;, &quot;s&quot;: &quot;isl + min(上限, q)&quot;, &quot;k&quot;: &quot;teal&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;gate&quot;, &quot;c&quot;: 3.0, &quot;r&quot;: 1.0, &quot;t&quot;: &quot;Gate.admit&quot;, &quot;s&quot;: &quot;预算内或空门&quot;, &quot;k&quot;: &quot;pass&quot;, &quot;w&quot;: 1.0}], &quot;edges&quot;: [{&quot;a&quot;: &quot;data&quot;, &quot;b&quot;: &quot;fit&quot;, &quot;t&quot;: &quot;&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: false}, {&quot;a&quot;: &quot;fit&quot;, &quot;b&quot;: &quot;test&quot;, &quot;t&quot;: &quot;&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: false}, {&quot;a&quot;: &quot;test&quot;, &quot;b&quot;: &quot;res&quot;, &quot;t&quot;: &quot;&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: false}, {&quot;a&quot;: &quot;res&quot;, &quot;b&quot;: &quot;gate&quot;, &quot;t&quot;: &quot;&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: false}], &quot;groups&quot;: [], &quot;cfg&quot;: {&quot;cw&quot;: 200.0, &quot;rh&quot;: 100.0, &quot;nw&quot;: 158.0}}"></div><figcaption>训练和检验必须用不同时间段的数据（E1 的时间切分）。检验没过的表不能上线，lab 的流水线把它标为 REJECTED。</figcaption></figure>
+<h2 id="b3-4">逐步演示</h2>
+
+<div class="stepper"><div class="st-head"><span class="st-title">▶ 训练 640 条（chat 300、code 300、extract 40），留出同样分布的 640 条</span><span class="st-count"></span><span class="st-ctrl"><button type="button" class="btn st-play" data-play="▶ 自动播放" data-pause="❚❚ 暂停">▶ 自动播放</button><button type="button" class="btn st-prev">← 上一步</button><button type="button" class="btn primary st-next">下一步 →</button></span></div><div class="st-dots"></div><div class="st-diagram"><figure class="flow"><div class="flow-body" data-flow="{&quot;title&quot;: &quot;&quot;, &quot;nodes&quot;: [{&quot;id&quot;: &quot;chat&quot;, &quot;c&quot;: 0.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;chat&quot;, &quot;s&quot;: &quot;中位 ~120&quot;, &quot;k&quot;: &quot;acc&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;code&quot;, &quot;c&quot;: 1.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;code&quot;, &quot;s&quot;: &quot;中位 ~450&quot;, &quot;k&quot;: &quot;vio&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;ext&quot;, &quot;c&quot;: 2.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;extract&quot;, &quot;s&quot;: &quot;中位 ~40，n=40&quot;, &quot;k&quot;: &quot;teal&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;all&quot;, &quot;c&quot;: 3.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;*&quot;, &quot;s&quot;: &quot;合并&quot;, &quot;k&quot;: &quot;warn&quot;, &quot;w&quot;: 1.0}], &quot;edges&quot;: [], &quot;groups&quot;: [], &quot;cfg&quot;: {&quot;cw&quot;: 180.0, &quot;rh&quot;: 84.0, &quot;nw&quot;: 144.0}}"></div></figure></div><div class="st-body"><div class="step" data-hl="chat,code,ext,all"><div class="step-title">1. 拟合</div><p>p90：chat 277.3，code 822.0，extract 186.4，总体 639.2。extract 只有 40 条，权重 40/50 = 0.8，被总体往上拉了不少。</p>
+</div><div class="step" data-hl="chat,code"><div class="step-title">2. 覆盖率</div><p>p90 覆盖率：chat 0.930，code 0.883，extract 1.000，总体 0.912；<code>passes</code> → True。code 的 0.883 在 n=300 时不算显著不足。</p>
+</div><div class="step" data-hl="chat"><div class="step-title">3. 预留</div><p>chat，isl 256，上限 1024：p50 → 389，p90 → 534，p99 → 725；按上限预留是 1280。code，isl 400，上限 1536：p90 → 1223。</p>
+</div></div></div>
+<h2 id="b3-5">实测：分位数选多少</h2>
+<p>lab 在 2 个 vLLM replica（每个 23,360 个 KV token）上跑同一条 MIX trace，路由固定为 <code>least</code>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>预留方式</th>
+<th>16 req/s（过载）SLO 达成</th>
+<th>抢占</th>
+<th>拒绝</th>
+<th>12 req/s SLO 达成</th>
+<th>抢占</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>不预留</td>
+<td>24.2%</td>
+<td>219</td>
+<td>0</td>
+<td>99.6%</td>
+<td>15</td>
+</tr>
+<tr>
+<td>按上限</td>
+<td>11.8%</td>
+<td>0</td>
+<td>121</td>
+<td>–</td>
+<td>–</td>
+</tr>
+<tr>
+<td>p50</td>
+<td><strong>75.6%</strong></td>
+<td>90</td>
+<td>0</td>
+<td>99.8%</td>
+<td>4</td>
+</tr>
+<tr>
+<td>p90</td>
+<td>58.5%</td>
+<td>0</td>
+<td>14</td>
+<td>98.2%</td>
+<td>0</td>
+</tr>
+<tr>
+<td>p99</td>
+<td>46.7%</td>
+<td>0</td>
+<td>76</td>
+<td>–</td>
+<td>–</td>
+</tr>
+</tbody>
+</table></div>
+<p>过载时预留门本身就是准入控制：p50 放进去的请求最多，有少量抢占，但 goodput 最高；p90 / p99 完全没有抢占，代价是更多排队和超时。不过载时差别只在尾部。最优分位数随负载变化，所以它应该是一个被控制的动作，而不是常数。</p>
+<h2 id="b3-6">易错点</h2>
+<ul>
+<li><strong>不收缩。</strong> 一个只出现 5 次的任务，p90 几乎就是最大值，噪声很大。<code>test_shrinkage_weight</code>。</li>
+<li><strong>收缩过度。</strong> 各任务差异很大时（code p90 822 vs extract p90 186），<code>n0</code> 太大会把小任务严重拉偏。</li>
+<li><strong>双侧检验。</strong> 输出长度恒定的任务覆盖率必然 100%，双侧检验会把它拒掉；lab 的第一版闸门就这样误拒了一个正确的预测器。<code>test_gate_is_one_sided_and_sample_size_aware</code>。</li>
+<li><strong>不看样本量。</strong> n = 19 时覆盖率的标准误约 0.07，0.79 不足以说明分位数错了；lab 的 o0004 就是这样被误拒的。</li>
+<li><strong>预留超过上限。</strong> 生成到上限一定会停，多留的部分纯属浪费。<code>test_reserve_tokens_clamps_to_ceiling_and_rounds_up</code>。</li>
+<li><strong>门对超大请求永远说不。</strong> 一个比整个预算还大的请求永远进不来；空门放行一个，让引擎自己处理。<code>test_gate_budget_and_oversize_request</code>。</li>
+</ul>
+<h2 id="b3-7">三级提示</h2>
+
+<details class="hint l1"><summary><span class="lvl">L1</span>I/O 示例与关键问题<span class="spoiler-note">方向（轻度剧透）</span></summary><div class="body"><pre><code class="language-python">t = fit_table(train, qs=(0.5, 0.9, 0.99), n0=10)
+t[&quot;chat&quot;][0.9], t[&quot;code&quot;][0.9], t[&quot;extract&quot;][0.9]     # 277.3, 822.0, 186.4
+cov = coverage(t, holdout, 0.9)                        # {'*': (0.912, 640), 'chat': (0.93, 300), ...}
+passes(cov, 0.9)                                       # True
+reserve_tokens(256, 1024, &quot;chat&quot;, t, 0.9)              # 534
+g = Gate(1000); g.admit(&quot;a&quot;, 600); g.admit(&quot;b&quot;, 500)   # True, False
+Gate(1000).admit(&quot;huge&quot;, 5000)                         # True  (alone on an empty gate)
+</code></pre>
+<h4>关键问题</h4>
+<ol>
+<li>为什么不直接用均值预留？</li>
+<li>为什么要向总体分位数收缩？</li>
+<li>覆盖率检验为什么是单侧的？为什么要加 <code>1.645·se</code>？</li>
+<li>空门为什么必须放行一个超大请求？</li>
+</ol>
+</div></details>
+
+<details class="hint l2"><summary><span class="lvl">L2</span>思路与常见坑<span class="spoiler-note">拆解与常见坑（中度剧透）</span></summary><div class="body"><ul>
+<li><code>fit_table</code>：按任务分组；先算 <code>&quot;*&quot;</code>（权重 1），再对每个任务按 <code>w = n/(n+n0)</code> 混合；每行加 <code>&quot;n&quot;</code>。</li>
+<li><code>coverage</code>：对每条留出样本，取该任务的分位数（没有就用 <code>&quot;*&quot;</code>），同时累加到该任务和 <code>&quot;*&quot;</code> 上。</li>
+<li><code>passes</code>：遍历每一行，<code>se = sqrt(q(1−q)/n)</code>，<code>cov + 1.645·se &lt; q − tol</code> 就返回 False。</li>
+<li><code>reserve_tokens</code>：<code>ceil(isl + min(ceiling, pred))</code>。</li>
+<li><code>Gate.admit</code>：重复 id 或负数拒绝；<code>self._held</code> 非空且超预算拒绝；否则记下。</li>
+</ul>
+</div></details>
+
+<details class="hint l3"><summary><span class="lvl">L3</span>详解：答案<span class="spoiler-note">几乎是答案（重度剧透）</span></summary><div class="body"><details class="answer"><summary>关键问题答案</summary><div class="body"><ol>
+<li>输出长度通常是长尾分布，均值低于大多数“危险”的请求；按均值预留，大约一半的请求会超出预留，引擎就要抢占。分位数让你明确选择“愿意让多少比例的请求超出”。</li>
+<li>小样本任务的分位数估计方差很大；收缩用总体分布作先验，样本越多越相信任务自己的数据。这是经验贝叶斯的最简单形式。</li>
+<li>覆盖不足才会导致抢占，覆盖过度只是浪费 KV；所以只拒绝“不足”。<code>1.645·se</code> 是单侧 95% 的置信界：只有在“即使往有利方向估计也明显不足”时才拒绝，避免被小样本噪声误伤。</li>
+<li>不放行的话，这个请求永远进不来，客户端只会超时重试，加重负载。让它单独运行，引擎本身有抢占机制兜底；而且这种请求本来就应该由路由送去长上下文池。</li>
+</ol>
+</div></details></div></details>
+<h2 id="b3-8">参考解</h2>
+
+<details class="solution"><summary><span class="lvl">✓</span>solutions/b3_quantile_admission.py<span class="spoiler-note">先自己写完、跑过测试再看</span></summary><div class="body"><div class="codebox"><div class="code-head"><span class="path">solutions/b3_quantile_admission.py</span><span class="muted small">124 行</span><button type="button" class="btn copy">复制</button></div><pre><code class="language-python">&quot;&quot;&quot;B3 · Output-length quantile reservation: shrunk quantiles, coverage test, reservation gate — reference solution.
+
+At arrival the router knows the prompt length and the client&#x27;s ceiling (max_tokens) but not the
+real output length (OSL). Reserving the ceiling wastes KV; reserving nothing lets the engine
+over-admit and preempt. Reserving `prompt + q_p(OSL | task)` is the knob between them (URSA&#x27;s
+quantile reservation; the lab&#x27;s `Decider.reserve_for`). Measured on the lab cluster (2 replicas,
+16 req/s overload): no reservation 24% SLO attainment, ceiling 12%, p50 76%, p90 59%.
+
+Rules (all tested):
+
+- `quantile(xs, q)`: linear interpolation between order statistics (given).
+- `fit_table(samples, qs, n0)`: samples are (task, osl). For every task and for &quot;*&quot; (all samples
+  pooled), value_q = w·quantile(task) + (1-w)·quantile(pooled) with w = n_task / (n_task + n0).
+  &quot;*&quot; uses w = 1. Returns {task: {q: value, &quot;n&quot;: count}}. No samples → ValueError.
+- `coverage(table, holdout, q)`: per task (and &quot;*&quot;), the share of holdout osl ≤ the table value
+  used for that task (unknown tasks use &quot;*&quot;). Returns {task: (coverage, n)}.
+- `passes(cov_report, q, tol)`: fails only on SIGNIFICANT under-coverage: a task fails when
+  coverage + 1.645·sqrt(q(1-q)/n) &lt; q - tol. Over-coverage never fails (it only wastes KV).
+- `reserve_tokens(isl, ceiling, task, table, q)` = isl + min(ceiling, table[task or &quot;*&quot;][q]),
+  rounded up to an int.
+- `Gate(capacity)`: `admit(req_id, tokens)` succeeds if reserved + tokens ≤ capacity, OR if the
+  gate holds nothing (a request larger than the whole budget must still be able to run alone).
+  `release(req_id)` frees it (False if unknown). Duplicate ids are rejected.
+
+API
+    quantile(xs, q) -&gt; float                            (given)
+    fit_table(samples, qs=(0.5, 0.9, 0.99), n0=10) -&gt; dict
+    coverage(table, holdout, q) -&gt; dict[str, tuple[float, int]]
+    passes(cov_report, q, tol=0.05) -&gt; bool
+    reserve_tokens(isl, ceiling, task, table, q) -&gt; int
+    Gate(capacity).admit(req_id, tokens) -&gt; bool ; .release(req_id) -&gt; bool ; .reserved
+&quot;&quot;&quot;
+from __future__ import annotations
+
+import math
+
+
+def quantile(xs, q: float) -&gt; float:
+    &quot;&quot;&quot;Linear-interpolated quantile of a non-empty sequence.&quot;&quot;&quot;
+    xs = sorted(xs)
+    if not xs:
+        raise ValueError(&quot;empty&quot;)
+    k = (len(xs) - 1) * q
+    f, c = math.floor(k), math.ceil(k)
+    return float(xs[f]) if f == c else xs[f] + (xs[c] - xs[f]) * (k - f)
+
+
+def fit_table(samples, qs=(0.5, 0.9, 0.99), n0: int = 10) -&gt; dict:
+    &quot;&quot;&quot;Per-task OSL quantiles shrunk toward the pooled distribution.&quot;&quot;&quot;
+    if not samples:
+        raise ValueError(&quot;no samples&quot;)
+    by: dict[str, list] = {}
+    for task, osl in samples:
+        by.setdefault(task, []).append(osl)
+    pooled = [osl for _, osl in samples]
+    table = {&quot;*&quot;: {q: quantile(pooled, q) for q in qs} | {&quot;n&quot;: len(pooled)}}
+    for task, ys in by.items():
+        # Shrinkage: a task seen 5 times has a very noisy p90. Pull it toward the pooled p90 in
+        # proportion to how little data it has. n0 is &quot;how many samples count as one prior&quot;.
+        # Note the trade: if tasks differ a lot (code p90 900 vs extract p90 100), heavy shrinkage
+        # biases small tasks badly, so n0 should stay small once a task has real traffic.
+        w = len(ys) / (len(ys) + n0)
+        table[task] = {q: w * quantile(ys, q) + (1 - w) * table[&quot;*&quot;][q] for q in qs} | {&quot;n&quot;: len(ys)}
+    return table
+
+
+def coverage(table: dict, holdout, q: float) -&gt; dict:
+    &quot;&quot;&quot;Share of holdout outputs that fit inside the reserved quantile, per task and overall.&quot;&quot;&quot;
+    hits: dict[str, list] = {&quot;*&quot;: [0, 0]}
+    for task, osl in holdout:
+        v = table.get(task, table[&quot;*&quot;])[q]
+        ok = osl &lt;= v
+        for k in (task, &quot;*&quot;):
+            h = hits.setdefault(k, [0, 0])
+            h[0] += ok
+            h[1] += 1
+    return {k: (h[0] / h[1], h[1]) for k, h in hits.items() if h[1]}
+
+
+def passes(cov_report: dict, q: float, tol: float = 0.05) -&gt; bool:
+    &quot;&quot;&quot;True unless some task is significantly under-covered.&quot;&quot;&quot;
+    # Why a one-sided test: with n=19 the standard error of a coverage estimate is ~0.07, so a
+    # measured 0.79 for a target 0.90 is noise, not a broken predictor (the lab&#x27;s first gate
+    # rejected exactly that). And why one-sided at all: under-coverage means reservations are too
+    # small → preemptions; over-coverage (e.g. a task with constant output length always covers
+    # 100%) only costs KV and must not block a release.
+    for cov, n in cov_report.values():
+        se = math.sqrt(q * (1 - q) / n)
+        if cov + 1.645 * se &lt; q - tol:
+            return False
+    return True
+
+
+def reserve_tokens(isl: int, ceiling: int, task: str, table: dict, q: float) -&gt; int:
+    &quot;&quot;&quot;KV tokens to hold for one request at arrival.&quot;&quot;&quot;
+    pred = table.get(task, table[&quot;*&quot;])[q]
+    # Never above the ceiling: generation stops there, so reserving more is pure waste.
+    return math.ceil(isl + min(ceiling, pred))
+
+
+class Gate:
+    def __init__(self, capacity: int):
+        self.capacity = capacity
+        self._held: dict[str, int] = {}
+
+    @property
+    def reserved(self) -&gt; int:
+        return sum(self._held.values())
+
+    def admit(self, req_id: str, tokens: int) -&gt; bool:
+        &quot;&quot;&quot;Hold `tokens` of KV for req_id if the budget allows.&quot;&quot;&quot;
+        if req_id in self._held or tokens &lt; 0:
+            return False
+        # The &quot;empty gate always admits one&quot; rule: a 30K-token request on a worker budgeted at
+        # 23K would otherwise wait forever. The engine itself can still run it alone (and will
+        # preempt if the estimate was wrong), which beats a request that can never start.
+        if self._held and self.reserved + tokens &gt; self.capacity:
+            return False
+        self._held[req_id] = tokens
+        return True
+
+    def release(self, req_id: str) -&gt; bool:
+        &quot;&quot;&quot;Free a finished request&#x27;s reservation.&quot;&quot;&quot;
+        return self._held.pop(req_id, None) is not None</code></pre></div></div></details>
+<h2 id="b3-9">面试官追问 &amp; 对照源码</h2>
+<ul>
+<li><strong>“预测器只用了任务类型，还能用什么特征？”</strong> prompt 长度、<code>max_tokens</code>、租户、系统提示的哈希、历史轮次的输出长度。注意只能用<strong>到达时</strong>已知的信息；真实输出长度只能做标签（E1 的泄漏检查）。</li>
+<li><strong>“分位数应该由谁来选？”</strong> 按 SLO 等级：交互请求宁可排队也不要被抢占（p90），批处理可以激进（p50）；过载时整体下调。lab 的结论是把它交给 adaptive controller 或 bandit 作为一个动作。</li>
+<li><strong>“vLLM 自己有没有类似的预留？”</strong> 在固定的版本里，引擎按已经算到的长度增量分配块（B2 的 <code>allocate_slots</code>），不预测未来；分位数预留发生在引擎之外的准入层。较新版本是否提供引擎内的预留开关，要以你 pin 的版本的 <code>vllm serve --help</code> 为准，追问时说清楚是哪一层在预留。</li>
+</ul>
+
+<nav class="pager"><a href="b2_iteration_scheduler.html">← 上一题 B2</a><a href="b4_engine_config_fit.html">B4 下一题 →</a></nav>
+</main>
+<aside class="outline" aria-label="outline"><div class="ttl">本页内容</div>
+<a class="o2" href="#b3-1">题面速览</a>
+<a class="o2" href="#b3-2">直觉与类比</a>
+<a class="o2" href="#b3-3">图解：从数据到准入</a>
+<a class="o2" href="#b3-4">逐步演示</a>
+<a class="o2" href="#b3-5">实测：分位数选多少</a>
+<a class="o2" href="#b3-6">易错点</a>
+<a class="o2" href="#b3-7">三级提示</a>
+<a class="o2" href="#b3-8">参考解</a>
+<a class="o2" href="#b3-9">面试官追问 &amp; 对照源码</a></aside>
+</div>
+<button class="theme-btn" type="button" id="theme-btn">◐ 主题</button>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/rust.min.js"></script>
+<script>
+/* ai-infra-dev-skills · shared page behaviour. Pure DOM, no dependencies, works from file:// and in print. */
+(function () {
+  "use strict";
+  var NS = "http://www.w3.org/2000/svg";
+  var BODY = document.body || document.documentElement;
+  var KEY = (BODY.getAttribute && BODY.getAttribute("data-store")) || "aids";
+  var store = {
+    get: function (k, d) { try { var v = localStorage.getItem(KEY + ":" + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set: function (k, v) { try { localStorage.setItem(KEY + ":" + k, JSON.stringify(v)); } catch (e) {} }
+  };
+  var PRINT = /[?&]print\b/.test(location.search) || window.__PRINT__;
+  function each(sel, fn, root) { Array.prototype.forEach.call((root || document).querySelectorAll(sel), fn); }
+
+  // ------------------------------------------------------------------ theme
+  function applyTheme(t) { if (t) document.documentElement.setAttribute("data-theme", t); else document.documentElement.removeAttribute("data-theme"); }
+  applyTheme(PRINT ? "light" : store.get("theme", null));
+  function initTheme() {
+    var b = document.getElementById("theme-btn"); if (!b) return;
+    b.addEventListener("click", function () {
+      var cur = document.documentElement.getAttribute("data-theme");
+      var dark = cur ? cur === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+      applyTheme(dark ? "light" : "dark"); store.set("theme", dark ? "light" : "dark");
+    });
+  }
+
+  // ------------------------------------------------------------------ flow diagrams (React-Flow style, static SVG)
+  function el(tag, attrs, parent) { var e = document.createElementNS(NS, tag); for (var k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+  function txt(parent, x, y, s, cls, anchor) { var t = el("text", { x: x, y: y, "class": cls, "text-anchor": anchor || "middle" }, parent); t.textContent = s; return t; }
+  function renderFlow(host, spec) {
+    var cfg = spec.cfg || {}, CW = cfg.cw || 200, RH = cfg.rh || 88, NW = cfg.nw || 160, PAD = 26;
+    var N = {}, maxX = 0, maxY = 0;
+    spec.nodes.forEach(function (n) {
+      var w = NW * n.w, h = n.s ? 52 : 38, x = PAD + n.c * CW, y = PAD + 14 + n.r * RH;
+      N[n.id] = { n: n, x: x, y: y, w: w, h: h, cx: x + w / 2, cy: y + h / 2 };
+      maxX = Math.max(maxX, x + w); maxY = Math.max(maxY, y + h);
+    });
+    var groups = (spec.groups || []).map(function (g) {
+      var x0 = PAD + g.c0 * CW - 14, y0 = PAD + 14 + g.r0 * RH - 28, x1 = PAD + g.c1 * CW + NW + 14, y1 = PAD + 14 + g.r1 * RH + 52 + 14;
+      maxX = Math.max(maxX, x1); maxY = Math.max(maxY, y1); return { g: g, x0: x0, y0: y0, x1: x1, y1: y1 };
+    });
+    var W = maxX + PAD, H = maxY + PAD;
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, width: W, role: "img", "aria-label": spec.title });
+    var uid = "f" + Math.random().toString(36).slice(2, 8);
+    var pat = el("pattern", { id: uid + "dot", width: 16, height: 16, patternUnits: "userSpaceOnUse" }, el("defs", {}, svg));
+    el("circle", { cx: 1, cy: 1, r: 1, "class": "f-bgdot" }, pat);
+    var bg = el("rect", { x: 0, y: 0, width: W, height: H, fill: "url(#" + uid + "dot)" }, svg);
+    groups.forEach(function (G) {
+      var gg = el("g", { "class": "f-grp" + (G.g.k ? " k-" + G.g.k : "") }, svg);
+      el("rect", { x: G.x0, y: G.y0, width: G.x1 - G.x0, height: G.y1 - G.y0, rx: 10 }, gg);
+      txt(gg, G.x0 + 10, G.y0 + 15, G.g.t, "", "start");
+    });
+    var edgeLayer = el("g", {}, svg), nodeLayer = el("g", {}, svg), topLayer = el("g", {}, svg);
+    function side(A, B) {
+      var dx = B.cx - A.cx, dy = B.cy - A.cy;
+      if (Math.abs(dx) >= Math.abs(dy) * 0.9) return dx >= 0 ? ["r", "l"] : ["l", "r"];
+      return dy >= 0 ? ["b", "t"] : ["t", "b"];
+    }
+    function port(P, s) { return s === "r" ? [P.x + P.w, P.cy] : s === "l" ? [P.x, P.cy] : s === "t" ? [P.cx, P.y] : [P.cx, P.y + P.h]; }
+    function dir(s) { return s === "r" ? [1, 0] : s === "l" ? [-1, 0] : s === "t" ? [0, -1] : [0, 1]; }
+    var nodeEdges = {};
+    spec.edges.forEach(function (e) {
+      var as = e.a.split(":"), bs = e.b.split(":"), A = N[as[0]], B = N[bs[0]];
+      var auto = side(A, B), sa = as[1] || auto[0], sb = bs[1] || auto[1];
+      var p0 = port(A, sa), p3 = port(B, sb), d0 = dir(sa), d3 = dir(sb);
+      var dist = Math.hypot(p3[0] - p0[0], p3[1] - p0[1]), off = Math.max(36, Math.min(140, dist * 0.45));
+      if (sa === sb) off = Math.max(off, 60);
+      var p1 = [p0[0] + d0[0] * off, p0[1] + d0[1] * off], p2 = [p3[0] + d3[0] * (off + 6), p3[1] + d3[1] * (off + 6)];
+      var end = [p3[0] + d3[0] * 8, p3[1] + d3[1] * 8];
+      var k = e.k ? " k-" + e.k : "", eid = as[0] + ">" + bs[0];
+      var path = el("path", { d: "M" + p0 + " C" + p1 + " " + p2 + " " + end, "class": "f-e" + k + (e.anim ? " anim" : "") + (e.dash ? " dash" : ""), "data-edge": eid }, edgeLayer);
+      // arrowhead: tip on the target port, body outside the node, drawn above the nodes
+      var bx = p3[0] + d3[0] * 9, by = p3[1] + d3[1] * 9;
+      var ah = el("path", { d: "M" + p3 + " L" + (bx + d3[1] * 4.5) + "," + (by - d3[0] * 4.5) + " L" + (bx - d3[1] * 4.5) + "," + (by + d3[0] * 4.5) + " z", "class": "f-ah" + k, "data-edge": eid }, topLayer);
+      var items = [path, ah];
+      if (e.t) {
+        var t = 0.5, mx = Math.pow(1 - t, 3) * p0[0] + 3 * Math.pow(1 - t, 2) * t * p1[0] + 3 * (1 - t) * t * t * p2[0] + t * t * t * end[0];
+        var my = Math.pow(1 - t, 3) * p0[1] + 3 * Math.pow(1 - t, 2) * t * p1[1] + 3 * (1 - t) * t * t * p2[1] + t * t * t * end[1];
+        var lg = el("g", { "class": "f-el", "data-edge": eid }, topLayer);
+        var tw = 12; for (var ci = 0; ci < e.t.length; ci++) tw += e.t.charCodeAt(ci) > 0x2E7F ? 11.5 : 6.6; tw = Math.max(24, tw);
+        var horiz = (sa === "l" || sa === "r") && (sb === "l" || sb === "r");
+        var gap = horiz ? Math.abs(end[0] - p0[0]) : Math.abs(end[1] - p0[1]);
+        if (horiz && tw > gap - 6) my = Math.min(p0[1], end[1]) - 15;
+        else if (!horiz && sa !== sb && 20 > gap - 4) mx = Math.max(p0[0], end[0]) + tw / 2 + 8;
+        el("rect", { x: mx - tw / 2, y: my - 10, width: tw, height: 18, rx: 5 }, lg);
+        txt(lg, mx, my + 3.5, e.t, "");
+        items.push(lg);
+      }
+      [as[0], bs[0]].forEach(function (id) { (nodeEdges[id] = nodeEdges[id] || []).push({ items: items, other: id === as[0] ? bs[0] : as[0] }); });
+    });
+    var nodeEls = {};
+    spec.nodes.forEach(function (n) {
+      var P = N[n.id], g = el("g", { "class": "f-node" + (n.k ? " k-" + n.k : ""), "data-node": n.id }, nodeLayer);
+      el("rect", { x: P.x, y: P.y, width: P.w, height: P.h, rx: 9, "class": "f-box" }, g);
+      txt(g, P.cx, P.y + (n.s ? 21 : 23.5), n.t, "f-t");
+      if (n.s) txt(g, P.cx, P.y + 39, n.s, "f-s");
+      [[P.x, P.cy], [P.x + P.w, P.cy], [P.cx, P.y], [P.cx, P.y + P.h]].forEach(function (h) { el("circle", { cx: h[0], cy: h[1], r: 2.6, "class": "f-handle" }, g); });
+      nodeEls[n.id] = g;
+      g.addEventListener("mouseenter", function () {
+        if (svg.classList.contains("f-step")) return;
+        svg.classList.add("f-on"); g.classList.add("hl");
+        (nodeEdges[n.id] || []).forEach(function (c) { c.items.forEach(function (x) { x.classList.add("hl"); }); nodeEls[c.other].classList.add("hl"); });
+      });
+      g.addEventListener("mouseleave", function () {
+        if (svg.classList.contains("f-step")) return;
+        svg.classList.remove("f-on"); each(".hl", function (x) { x.classList.remove("hl"); }, svg);
+      });
+    });
+    host.appendChild(svg);
+    try {   // grow the canvas to whatever was drawn (loop edges can swing outside the grid)
+      var bb = svg.getBBox(), x0 = Math.min(0, bb.x - 12), y0 = Math.min(0, bb.y - 12);
+      var x1 = Math.max(W, bb.x + bb.width + 12), y1 = Math.max(H, bb.y + bb.height + 12);
+      svg.setAttribute("viewBox", x0 + " " + y0 + " " + (x1 - x0) + " " + (y1 - y0)); svg.setAttribute("width", x1 - x0);
+      bg.setAttribute("x", x0); bg.setAttribute("y", y0); bg.setAttribute("width", x1 - x0); bg.setAttribute("height", y1 - y0);
+    } catch (err) {}
+  }
+  function initFlows() {
+    each(".flow-body[data-flow]", function (h) {
+      try { renderFlow(h, JSON.parse(h.getAttribute("data-flow"))); } catch (e) { h.textContent = "diagram error: " + e; }
+    });
+  }
+
+  // ------------------------------------------------------------------ steppers (with flow highlighting + autoplay)
+  function initStepper(root) {
+    var steps = Array.prototype.slice.call(root.querySelectorAll(":scope > .st-body > .step"));
+    if (!steps.length) return;
+    root.classList.add("js");
+    var count = root.querySelector(".st-count"), prev = root.querySelector(".st-prev"), next = root.querySelector(".st-next");
+    var play = root.querySelector(".st-play"), dotsBox = root.querySelector(".st-dots"), dia = root.querySelector(".st-diagram");
+    var seen = {}, cur = 0, timer = null;
+    var dots = steps.map(function (s, i) {
+      var b = document.createElement("button"); b.className = "st-dot"; b.type = "button"; b.textContent = String(i + 1);
+      b.title = (s.querySelector(".step-title") || {}).textContent || "";
+      b.addEventListener("click", function () { stop(); show(i); }); dotsBox.appendChild(b); return b;
+    });
+    function show(i) {
+      cur = Math.max(0, Math.min(steps.length - 1, i)); seen[cur] = true;
+      steps.forEach(function (s, j) { s.classList.toggle("active", j === cur); });
+      dots.forEach(function (d, j) { d.classList.toggle("on", j === cur); d.classList.toggle("seen", !!seen[j]); });
+      count.textContent = (cur + 1) + " / " + steps.length; prev.disabled = cur === 0; next.disabled = cur === steps.length - 1;
+      if (!dia) return;
+      var hl = (steps[cur].getAttribute("data-hl") || "").split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+      each("svg", function (svg) { svg.classList.toggle("f-step", hl.length > 0); }, dia);
+      each("[data-node]", function (n) { n.classList.toggle("hl", hl.indexOf(n.getAttribute("data-node")) >= 0); }, dia);
+      each("[data-edge]", function (e) { var ab = e.getAttribute("data-edge").split(">"); e.classList.toggle("hl", hl.indexOf(ab[0]) >= 0 && hl.indexOf(ab[1]) >= 0); }, dia);
+    }
+    function stop() { if (timer) { clearInterval(timer); timer = null; play.textContent = play.getAttribute("data-play"); } }
+    play.addEventListener("click", function () {
+      if (timer) { stop(); return; }
+      if (cur === steps.length - 1) show(0);
+      play.textContent = play.getAttribute("data-pause");
+      timer = setInterval(function () { if (cur >= steps.length - 1) stop(); else show(cur + 1); }, 2600);
+    });
+    prev.addEventListener("click", function () { stop(); show(cur - 1); });
+    next.addEventListener("click", function () { stop(); show(cur + 1); });
+    root.setAttribute("tabindex", "0");
+    root.addEventListener("keydown", function (e) {
+      if (e.target !== root) return;
+      if (e.key === "ArrowRight") { stop(); show(cur + 1); e.preventDefault(); }
+      if (e.key === "ArrowLeft") { stop(); show(cur - 1); e.preventDefault(); }
+    });
+    show(0);
+  }
+
+  // ------------------------------------------------------------------ tabs, copy, scroll-spy, progress
+  function initTabs() {
+    each(".tabs", function (t) {
+      var btns = t.querySelectorAll(":scope > .tab-heads > .tab-btn"), panes = t.querySelectorAll(":scope > .tab-pane");
+      Array.prototype.forEach.call(btns, function (b, i) {
+        b.addEventListener("click", function () {
+          Array.prototype.forEach.call(btns, function (x, j) { x.classList.toggle("on", i === j); });
+          Array.prototype.forEach.call(panes, function (x, j) { x.classList.toggle("on", i === j); });
+        });
+      });
+    });
+  }
+  function initCopy() {
+    each(".codebox .copy", function (b) {
+      b.addEventListener("click", function () {
+        var code = b.closest(".codebox").querySelector("code").innerText, label = b.textContent;
+        var done = function () { b.textContent = BODY.getAttribute("data-copied") || "✓"; setTimeout(function () { b.textContent = label; }, 1200); };
+        if (navigator.clipboard) navigator.clipboard.writeText(code).then(done, function () {}); else done();
+      });
+    });
+  }
+  function initSpy() {
+    var links = Array.prototype.slice.call(document.querySelectorAll(".sidebar a[href^='#'], .outline a[href^='#']"));
+    if (!links.length) return;
+    var targets = links.map(function (a) { return document.getElementById(decodeURIComponent(a.getAttribute("href").slice(1))); });
+    function onScroll() {
+      var best = -1;
+      targets.forEach(function (t, i) { if (t && t.getBoundingClientRect().top < 130) best = i; });
+      var id = best >= 0 && targets[best] ? targets[best].id : null;
+      links.forEach(function (a) { a.classList.toggle("cur", !!id && a.getAttribute("href") === "#" + id); });
+    }
+    addEventListener("scroll", onScroll, { passive: true }); onScroll();
+  }
+  function initProgress() {
+    var done = store.get("done", {}) || {};
+    var box = document.getElementById("done-box");
+    if (box) {
+      var id = box.getAttribute("data-id"); box.checked = !!done[id];
+      box.addEventListener("change", function () { var d = store.get("done", {}) || {}; if (box.checked) d[id] = true; else delete d[id]; store.set("done", d); });
+    }
+    each(".sidebar a[data-id]", function (a) { a.classList.toggle("done", !!done[a.getAttribute("data-id")]); });
+    var cards = document.querySelectorAll(".card[data-id]");
+    if (!cards.length) return;
+    function refresh() {
+      var d = store.get("done", {}) || {}, n = 0, mins = 0, total = 0;
+      Array.prototype.forEach.call(cards, function (c) {
+        var m = +c.getAttribute("data-min") || 0, on = !!d[c.getAttribute("data-id")]; total += m;
+        c.classList.toggle("done", on); var cb = c.querySelector("input.chk"); if (cb) cb.checked = on;
+        if (on) { n += 1; mins += m; }
+      });
+      var bar = document.getElementById("prog-bar"), t = document.getElementById("prog-text");
+      if (bar) bar.style.width = (100 * n / cards.length).toFixed(1) + "%";
+      if (t) t.textContent = (t.getAttribute("data-fmt") || "{n} / {N} · {m} / {M} min")
+        .replace("{n}", n).replace("{N}", cards.length).replace("{m}", mins).replace("{M}", total);
+    }
+    each("input.chk", function (cb) {
+      cb.addEventListener("click", function (e) { e.stopPropagation(); });
+      cb.addEventListener("change", function () {
+        var d = store.get("done", {}) || {}, id = cb.closest(".card").getAttribute("data-id");
+        if (cb.checked) d[id] = true; else delete d[id]; store.set("done", d); refresh();
+      });
+    });
+    refresh();
+  }
+
+  function boot() {
+    initTheme(); initFlows(); each(".stepper", initStepper); initTabs(); initCopy(); initSpy(); initProgress();
+    if (window.hljs) each("pre code[class*='language-']", function (c) { try { window.hljs.highlightElement(c); } catch (e) {} });
+    if (PRINT) each("details", function (d) { d.open = true; });
+    document.documentElement.setAttribute("data-ready", "1");
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
+})();
+
+</script>
+</body>
+</html>

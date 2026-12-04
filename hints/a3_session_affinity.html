@@ -1,0 +1,749 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A3 · 会话软亲和：TTL 绑定、流式 lease、spill 与 failover</title>
+
+<style>
+/* ai-infra-dev-skills · shared page styles (reports, knowledge pages, hint pages). No dependencies. */
+:root {
+  --bg: #f7f6f2; --surface: #ffffff; --surface-2: #f0eee8; --border: #dedad0;
+  --text: #22211e; --muted: #6b675e; --accent: #2f6fdb; --accent-soft: #e3ecfb;
+  --code-bg: #f3f1ea; --hl: #ffb020; --hl-soft: #fff1d6;
+  --l1: #2e8b57; --l1-soft: #e4f3ea; --l2: #b7791f; --l2-soft: #fbf0dc; --l3: #c0392b; --l3-soft: #fbe5e2;
+  --ok: #2e8b57; --bad: #c0392b; --warn: #b7791f; --idea: #7a4fc4;
+  --tk-kw: #8a3ab9; --tk-str: #2f7d32; --tk-num: #b5541c; --tk-com: #8a867c; --tk-fn: #2457b8; --tk-type: #0f7b8a;
+  --shadow: 0 1px 2px rgba(0,0,0,.05), 0 2px 8px rgba(0,0,0,.04); --radius: 10px;
+  --font: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei",
+          system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "JetBrains Mono", "SFMono-Regular", "Cascadia Code", Menlo, Consolas, "Noto Sans Mono CJK SC", monospace;
+  --left: 268px; --right: 220px; color-scheme: light;
+  /* diagram palette */
+  --f-dot: #d9d5cb; --f-acc: #2f6fdb; --f-acc-bg: #e3ecfb; --f-warn: #b7791f; --f-warn-bg: #fbf0dc; --f-pass: #2e8b57;
+  --f-pass-bg: #e4f3ea; --f-vio: #7a4fc4; --f-vio-bg: #efe8fb; --f-teal: #0f7b8a; --f-teal-bg: #e0f2f4;
+  --f-todo: #c0392b; --f-todo-bg: #fbe5e2;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #17181b; --surface: #1f2125; --surface-2: #26282d; --border: #363a41; --text: #e6e4df; --muted: #a19d94;
+  --accent: #7aa7ff; --accent-soft: #23314d; --code-bg: #1b1d21; --hl: #ffc14d; --hl-soft: #3a2f14;
+  --l1: #5cc98b; --l1-soft: #1d3327; --l2: #e6b25c; --l2-soft: #3a2f1b; --l3: #f08070; --l3-soft: #3d2320;
+  --ok: #5cc98b; --bad: #f08070; --warn: #e6b25c; --idea: #b79cf0;
+  --tk-kw: #d19ef0; --tk-str: #8fd18f; --tk-num: #f0a35e; --tk-com: #7f7b73; --tk-fn: #8cb4ff; --tk-type: #5cc9d6;
+  --shadow: 0 1px 2px rgba(0,0,0,.4); color-scheme: dark;
+  --f-dot: #30333a; --f-acc: #7aa7ff; --f-acc-bg: #23314d; --f-warn: #e6b25c; --f-warn-bg: #3a2f1b; --f-pass: #5cc98b;
+  --f-pass-bg: #1d3327; --f-vio: #b79cf0; --f-vio-bg: #2c2440; --f-teal: #5cc9d6; --f-teal-bg: #163238;
+  --f-todo: #f08070; --f-todo-bg: #3d2320; } }
+:root[data-theme="dark"] {
+  --bg: #17181b; --surface: #1f2125; --surface-2: #26282d; --border: #363a41; --text: #e6e4df; --muted: #a19d94;
+  --accent: #7aa7ff; --accent-soft: #23314d; --code-bg: #1b1d21; --hl: #ffc14d; --hl-soft: #3a2f14;
+  --l1: #5cc98b; --l1-soft: #1d3327; --l2: #e6b25c; --l2-soft: #3a2f1b; --l3: #f08070; --l3-soft: #3d2320;
+  --ok: #5cc98b; --bad: #f08070; --warn: #e6b25c; --idea: #b79cf0;
+  --tk-kw: #d19ef0; --tk-str: #8fd18f; --tk-num: #f0a35e; --tk-com: #7f7b73; --tk-fn: #8cb4ff; --tk-type: #5cc9d6;
+  --shadow: 0 1px 2px rgba(0,0,0,.4); color-scheme: dark;
+  --f-dot: #30333a; --f-acc: #7aa7ff; --f-acc-bg: #23314d; --f-warn: #e6b25c; --f-warn-bg: #3a2f1b; --f-pass: #5cc98b;
+  --f-pass-bg: #1d3327; --f-vio: #b79cf0; --f-vio-bg: #2c2440; --f-teal: #5cc9d6; --f-teal-bg: #163238;
+  --f-todo: #f08070; --f-todo-bg: #3d2320; }
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: 16px; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15.5px/1.78 var(--font); overflow-x: hidden; }
+a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+.muted { color: var(--muted); } .small { font-size: 13px; }
+.btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px;
+  padding: 3px 10px; font: inherit; font-size: 13px; cursor: pointer; line-height: 1.5; }
+.btn:hover:not(:disabled) { border-color: var(--accent); } .btn:disabled { opacity: .4; cursor: default; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* ---------- layout: left nav · content · right outline (code-wiki style) ---------- */
+.layout { display: grid; grid-template-columns: var(--left) minmax(0, 1fr); }
+.layout.has-right { grid-template-columns: var(--left) minmax(0, 1fr) var(--right); }
+.sidebar, .outline { position: sticky; top: 0; height: 100vh; height: 100dvh; overflow-y: auto; scrollbar-width: thin; }
+.sidebar { border-right: 1px solid var(--border); padding: 18px 10px 40px 16px; font-size: 13.2px; }
+.sidebar .brand { display: block; font-weight: 800; font-size: 15px; margin: 0 0 12px 6px; color: var(--text); }
+.sidebar a { display: block; padding: 2px 8px; border-radius: 6px; color: var(--text); line-height: 1.5; }
+.sidebar a:hover, .outline a:hover { background: var(--surface-2); text-decoration: none; }
+.sidebar .nav-group { margin: 14px 0 2px 8px; font-size: 11.5px; font-weight: 700; letter-spacing: .06em; color: var(--muted); text-transform: uppercase; }
+.sidebar a.nav-l2 { font-weight: 650; margin-top: 6px; }
+.sidebar a.nav-l3 { padding-left: 20px; color: var(--muted); font-size: 12.6px; }
+.sidebar a.cur, .outline a.cur { background: var(--accent-soft); color: var(--accent); }
+.sidebar a .nid { font: 700 12px var(--mono); color: var(--accent); margin-right: 6px; }
+.sidebar a.done .nid::after { content: " ✓"; color: var(--ok); }
+.outline { border-left: 1px solid var(--border); padding: 22px 12px 40px; font-size: 12.6px; }
+.outline .ttl { font-weight: 700; color: var(--muted); font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; margin: 0 0 8px 6px; }
+.outline a { display: block; padding: 2px 6px; border-radius: 6px; color: var(--muted); line-height: 1.45; }
+.outline a.o3 { padding-left: 16px; }
+main { max-width: 940px; padding: 28px 40px 90px; min-width: 0; }
+.cover { padding: 30px 0 14px; border-bottom: 1px solid var(--border); margin-bottom: 10px; }
+.cover .kicker { font: 700 12px var(--mono); letter-spacing: .12em; color: var(--accent); text-transform: uppercase; }
+.cover h1 { font-size: 33px; line-height: 1.25; margin: 10px 0 10px; letter-spacing: -.01em; }
+.cover .lede { color: var(--muted); margin: 6px 0; font-size: 16px; }
+.cover .meta { font: 12.5px var(--mono); color: var(--muted); }
+.pager { display: flex; justify-content: space-between; gap: 12px; margin: 48px 0 0; padding-top: 14px; border-top: 1px solid var(--border); }
+.theme-btn { position: fixed; right: 16px; bottom: 16px; z-index: 20; border: 1px solid var(--border); background: var(--surface);
+  color: var(--text); border-radius: 999px; padding: 6px 12px; font: 13px var(--font); cursor: pointer; box-shadow: var(--shadow); }
+
+/* ---------- typography ---------- */
+h2 { font-size: 25px; margin: 60px 0 12px; padding-top: 10px; border-top: 2px solid var(--text); letter-spacing: -.01em; }
+h3 { font-size: 19px; margin: 34px 0 8px; } h4 { font-size: 16px; margin: 22px 0 6px; }
+p, li { text-wrap: pretty; }
+code { font: 0.88em var(--mono); background: var(--code-bg); padding: 1px 5px; border-radius: 5px; overflow-wrap: anywhere; }
+pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; overflow-x: auto; line-height: 1.55; }
+pre code { background: none; padding: 0; font-size: 12.8px; overflow-wrap: normal; }
+a.src { font: 0.86em var(--mono); background: var(--accent-soft); padding: 1px 6px; border-radius: 5px; overflow-wrap: anywhere; }
+a.src::after { content: " ↗"; font-size: .85em; }
+.table-wrap { overflow-x: auto; margin: 12px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; background: var(--surface); }
+th, td { border: 1px solid var(--border); padding: 6px 10px; vertical-align: top; text-align: left; }
+th { background: var(--surface-2); font-weight: 650; }
+th:first-child, td:first-child { min-width: 5.5em; }
+blockquote { margin: 12px 0; padding: 4px 14px; border-left: 3px solid var(--border); color: var(--muted); }
+hr { border: 0; border-top: 1px solid var(--border); margin: 28px 0; }
+
+/* ---------- callouts ---------- */
+.callout { margin: 16px 0; padding: 10px 16px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--border); border-left-width: 4px; }
+.callout > :first-child { margin-top: 4px; } .callout > :last-child { margin-bottom: 4px; }
+.callout-title { font-weight: 700; margin-bottom: 2px; }
+.callout.key, .callout.info { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.callout.key > .callout-title, .callout.info > .callout-title { color: var(--accent); }
+.callout.warn { border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--surface)); }
+.callout.warn > .callout-title { color: var(--warn); }
+.callout.ok { border-left-color: var(--ok); background: color-mix(in srgb, var(--ok) 7%, var(--surface)); }
+.callout.idea { border-left-color: var(--idea); background: color-mix(in srgb, var(--idea) 7%, var(--surface)); }
+.callout.idea > .callout-title { color: var(--idea); }
+.callout.analogy { border-left-color: #d9822b; background: color-mix(in srgb, #d9822b 7%, var(--surface)); }
+.callout.analogy > .callout-title { color: #b8691c; }
+
+/* ---------- hints / answers / solutions ---------- */
+details.hint, details.solution { margin: 12px 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+details.hint > summary, details.solution > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 10px; padding: 8px 14px; font-weight: 650; border-radius: var(--radius); }
+details > summary::-webkit-details-marker { display: none; }
+details.hint > summary::after, details.solution > summary::after { content: "▸"; margin-left: auto; color: var(--muted); }
+details[open].hint > summary::after, details[open].solution > summary::after { content: "▾"; }
+details[open].hint > summary, details[open].solution > summary { border-bottom: 1px solid var(--border); border-radius: var(--radius) var(--radius) 0 0; }
+details.hint > .body, details.solution > .body { padding: 6px 16px 14px; }
+.lvl { display: inline-block; border-radius: 6px; padding: 0 8px; font-size: 12px; font-weight: 700; color: #fff; }
+details.hint.l1 > summary { background: var(--l1-soft); } details.hint.l1 .lvl { background: var(--l1); }
+details.hint.l2 > summary { background: var(--l2-soft); } details.hint.l2 .lvl { background: var(--l2); }
+details.hint.l3 > summary { background: var(--l3-soft); } details.hint.l3 .lvl { background: var(--l3); }
+details.solution > summary { background: var(--l3-soft); } details.solution .lvl { background: var(--l3); }
+.spoiler-note { font-size: 12px; color: var(--muted); font-weight: 400; }
+details.answer { margin: 10px 0; border: 1px dashed var(--border); border-radius: 8px; background: var(--surface); }
+details.answer > summary { cursor: pointer; padding: 6px 12px; color: var(--accent); font-size: 14px; }
+details.answer > .body { padding: 2px 14px 10px; }
+
+/* ---------- code boxes ---------- */
+.codebox { margin: 14px 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--code-bg); }
+.code-head { display: flex; align-items: center; gap: 10px; padding: 5px 10px; background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: 12.5px; }
+.code-head .path { font-family: var(--mono); font-weight: 600; } .code-head .btn { margin-left: auto; padding: 1px 8px; font-size: 12px; }
+.codebox pre { margin: 0; border: 0; border-radius: 0; max-height: 560px; }
+.hljs-keyword, .hljs-built_in { color: var(--tk-kw); } .hljs-string { color: var(--tk-str); } .hljs-number { color: var(--tk-num); }
+.hljs-comment { color: var(--tk-com); font-style: italic; } .hljs-title, .hljs-title.function_ { color: var(--tk-fn); }
+.hljs-type, .hljs-class .hljs-title { color: var(--tk-type); } .hljs-meta { color: var(--warn); }
+
+/* ---------- stepper (step-through animation) ---------- */
+.stepper { margin: 18px 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.stepper > .st-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 12px; background: var(--surface-2); border-bottom: 1px solid var(--border); border-radius: var(--radius) var(--radius) 0 0; }
+.stepper .st-title { font-weight: 650; } .stepper .st-count { color: var(--muted); font: 13px var(--mono); }
+.stepper .st-ctrl { margin-left: auto; display: flex; gap: 6px; }
+.stepper .st-dots { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 12px 0; }
+.stepper .st-dot { width: 26px; height: 22px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font: 11px var(--mono); cursor: pointer; padding: 0; }
+.stepper .st-dot.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.stepper .st-dot.seen:not(.on) { border-color: var(--accent); color: var(--accent); }
+.stepper .st-diagram { padding: 10px 12px 0; } .stepper .st-diagram figure.flow { margin: 0; box-shadow: none; }
+.stepper .step { padding: 8px 16px 12px; }
+.stepper .step > .step-title { font-weight: 650; margin: 4px 0 6px; color: var(--accent); }
+.stepper.js .step { display: none; } .stepper.js .step.active { display: block; animation: fadein .22s ease; }
+.stepper:not(.js) .step + .step { border-top: 1px dashed var(--border); }
+@keyframes fadein { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+
+/* ---------- tabs ---------- */
+.tabs { margin: 14px 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.tab-heads { display: flex; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--border); background: var(--surface-2); border-radius: var(--radius) var(--radius) 0 0; }
+.tab-btn { border: 1px solid transparent; border-bottom: 0; background: none; color: var(--muted); padding: 4px 12px; border-radius: 8px 8px 0 0; font: inherit; font-size: 13.5px; cursor: pointer; }
+.tab-btn.on { background: var(--surface); border-color: var(--border); color: var(--text); font-weight: 650; margin-bottom: -1px; }
+.tab-pane { display: none; padding: 4px 16px 10px; } .tab-pane.on { display: block; }
+
+/* ---------- cells ---------- */
+.cells { display: inline-flex; flex-wrap: wrap; gap: 3px; vertical-align: middle; }
+.cell { display: inline-block; min-width: 24px; padding: 0 5px; text-align: center; border: 1px solid var(--border); border-radius: 5px; font: 12px/20px var(--mono); background: var(--surface); }
+.cell.t { background: var(--f-acc-bg); border-color: var(--f-acc); } .cell.h { background: var(--f-vio-bg); border-color: var(--f-vio); }
+.cell.w { background: var(--f-teal-bg); border-color: var(--f-teal); } .cell.on { background: var(--hl-soft); border-color: var(--hl); font-weight: 700; }
+.cell.off { opacity: .45; } .cell.bad { background: var(--l3-soft); border-color: var(--bad); color: var(--bad); }
+.cell.ok { background: var(--l1-soft); border-color: var(--ok); color: var(--ok); } .cell.gap { border-style: dashed; }
+
+/* ---------- hub cards / progress ---------- */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 12px 0 8px; }
+.card { display: block; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 10px 14px; color: var(--text); box-shadow: var(--shadow); }
+.card:hover { border-color: var(--accent); text-decoration: none; }
+.card .cid { font: 700 12.5px var(--mono); color: var(--accent); } .card .cmeta { color: var(--muted); font-size: 12px; }
+.card .ctitle { font-weight: 650; margin: 2px 0 6px; line-height: 1.45; }
+.card .clinks { font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.card.done { border-color: var(--ok); } .card.done .cid::after { content: " ✓"; color: var(--ok); }
+.progress { height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin: 8px 0 4px; }
+.progress > div { height: 100%; width: 0; background: var(--ok); transition: width .3s; }
+.done-row { display: flex; align-items: center; gap: 8px; margin: 10px 0; font-size: 14px; }
+
+/* ---------- React-Flow-style diagrams ---------- */
+figure.flow { margin: 16px 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); overflow: hidden; }
+.flow-head { display: flex; align-items: baseline; gap: 10px; padding: 7px 12px; font-weight: 700; font-size: 14px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.flow-hint { margin-left: auto; font-weight: 400; font-size: 11.5px; color: var(--muted); }
+.flow-body { overflow-x: auto; }
+.flow-body svg { display: block; margin: 0 auto; max-width: 100%; height: auto; font-family: var(--font); }
+figure.flow figcaption { padding: 7px 12px 9px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); }
+.f-bgdot { fill: var(--f-dot); }
+.f-node rect.f-box { fill: var(--surface); stroke: var(--border); stroke-width: 1.3; filter: drop-shadow(0 1px 1.5px rgba(10,20,40,.10)); transition: stroke-width .15s, opacity .2s; }
+.f-node text.f-t { fill: var(--text); font-size: 13px; font-weight: 650; }
+.f-node text.f-s { fill: var(--muted); font-size: 11px; font-family: var(--mono); }
+.f-node .f-handle { fill: var(--surface); stroke: var(--muted); stroke-width: 1.2; }
+.f-node.k-acc rect.f-box { fill: var(--f-acc-bg); stroke: var(--f-acc); } .f-node.k-warn rect.f-box { fill: var(--f-warn-bg); stroke: var(--f-warn); }
+.f-node.k-pass rect.f-box { fill: var(--f-pass-bg); stroke: var(--f-pass); } .f-node.k-vio rect.f-box { fill: var(--f-vio-bg); stroke: var(--f-vio); }
+.f-node.k-teal rect.f-box { fill: var(--f-teal-bg); stroke: var(--f-teal); } .f-node.k-todo rect.f-box { fill: var(--f-todo-bg); stroke: var(--f-todo); }
+.f-node.k-dark rect.f-box { fill: var(--text); stroke: var(--text); } .f-node.k-dark text { fill: var(--bg) !important; }
+.f-node.k-ghost rect.f-box { fill: none; stroke-dasharray: 4 3; }
+.f-grp rect { fill: none; stroke: var(--border); stroke-width: 1.4; stroke-dasharray: 6 4; }
+.f-grp text { fill: var(--muted); font-size: 11.5px; font-family: var(--mono); }
+.f-grp.k-acc rect { fill: var(--f-acc-bg); fill-opacity: .35; stroke: var(--f-acc); } .f-grp.k-warn rect { fill: var(--f-warn-bg); fill-opacity: .45; stroke: var(--f-warn); }
+.f-grp.k-pass rect { fill: var(--f-pass-bg); fill-opacity: .45; stroke: var(--f-pass); } .f-grp.k-vio rect { fill: var(--f-vio-bg); fill-opacity: .45; stroke: var(--f-vio); }
+.f-grp.k-teal rect { fill: var(--f-teal-bg); fill-opacity: .45; stroke: var(--f-teal); } .f-grp.k-todo rect { fill: var(--f-todo-bg); fill-opacity: .45; stroke: var(--f-todo); }
+.f-e { fill: none; stroke: var(--muted); stroke-width: 1.6; transition: opacity .2s; }
+.f-e.k-acc { stroke: var(--f-acc); } .f-e.k-warn { stroke: var(--f-warn); } .f-e.k-pass { stroke: var(--f-pass); }
+.f-e.k-vio { stroke: var(--f-vio); } .f-e.k-teal { stroke: var(--f-teal); } .f-e.k-todo { stroke: var(--f-todo); }
+.f-ah { fill: var(--muted); transition: opacity .2s; } .f-ah.k-acc { fill: var(--f-acc); } .f-ah.k-warn { fill: var(--f-warn); } .f-ah.k-pass { fill: var(--f-pass); }
+.f-ah.k-vio { fill: var(--f-vio); } .f-ah.k-teal { fill: var(--f-teal); } .f-ah.k-todo { fill: var(--f-todo); }
+.f-e.dash { stroke-dasharray: 5 4; }
+.f-e.anim, .st-diagram svg.f-step .f-e.hl { stroke-dasharray: 6 4; animation: fdash .9s linear infinite; }
+@keyframes fdash { to { stroke-dashoffset: -20; } }
+@media (prefers-reduced-motion: reduce) { .f-e.anim, .st-diagram svg.f-step .f-e.hl { animation: none; } }
+.f-el rect { fill: var(--surface); stroke: var(--border); } .f-el text { fill: var(--text); font-size: 11px; font-family: var(--mono); }
+svg.f-on .f-e:not(.hl), svg.f-on .f-el:not(.hl), svg.f-on .f-ah:not(.hl), svg.f-step .f-e:not(.hl), svg.f-step .f-ah:not(.hl), svg.f-step .f-el:not(.hl) { opacity: .15; }
+svg.f-on .f-node:not(.hl), svg.f-step .f-node:not(.hl) { opacity: .35; }
+svg .f-node.hl rect.f-box { stroke-width: 2.6; }
+svg.f-step .f-node.hl rect.f-box { stroke: var(--hl); stroke-width: 3; }
+
+/* ---------- responsive / print ---------- */
+@media (max-width: 1180px) { .layout.has-right { grid-template-columns: var(--left) minmax(0, 1fr); } .outline { display: none; } }
+@media (max-width: 900px) {
+  .layout, .layout.has-right { display: block; } .sidebar, .outline { display: none; }
+  main { padding: 16px 16px 80px; } .cover h1 { font-size: 26px; } h2 { font-size: 22px; }
+}
+@media print {
+  .sidebar, .outline, .theme-btn, .flow-hint, .st-ctrl, .st-dots, .pager, .code-head .btn, .done-row, .progress, #prog-text { display: none !important; }
+  .layout, .layout.has-right { display: block; } main { max-width: none; padding: 0; }
+  body { font-size: 12.5px; background: #fff; }
+  h2 { break-before: page; margin-top: 0; } h3, h4 { break-after: avoid; }
+  .page-break { break-before: page; }
+  figure.flow, .callout, table, .stepper .step, details.answer { break-inside: avoid; }
+  .codebox pre { max-height: none !important; overflow: visible !important; white-space: pre-wrap; word-break: break-all; }
+  .stepper.js .step { display: block !important; border-top: 1px dashed var(--border); }
+  a.src::after { content: ""; }
+  .f-e.anim { animation: none; }
+}
+
+</style>
+</head>
+<body data-store="inference-cloud-drills" data-copied="已复制">
+<div class="layout has-right">
+<nav class="sidebar" aria-label="nav"><a class="brand" href="../index.html">Inference Cloud Drills</a>
+<div class="nav-group">领域知识</div>
+<a class="nav-l3" href="../knowledge/overview.html">总览：把推理云看成三条闭环</a>
+<a class="nav-l3" href="../knowledge/routing-and-engine.html">路由与引擎：围绕 KV 的两层调度</a>
+<a class="nav-l3" href="../knowledge/operations.html">运营与发布：衡量、诊断、比较、换版本</a>
+<a class="nav-l3" href="../knowledge/learning-loop.html">学习闭环：从日志到上线</a>
+<div class="nav-group">Track A · 路由</div>
+<a class="nav-l3" data-id="A1" href="../hints/a1_filter_score_pick.html"><span class="nid">A1</span>Filter → Score → Pick：可行集、拒绝原因、过期遥测</a>
+<a class="nav-l3" data-id="A2" href="../hints/a2_kv_overlap_cost.html"><span class="nid">A2</span>KV-aware 成本：链式前缀哈希、衰减的 overlap credit、softmax 选择</a>
+<a class="nav-l3 cur" data-id="A3" href="../hints/a3_session_affinity.html"><span class="nid">A3</span>会话软亲和：TTL 绑定、流式 lease、spill 与 failover</a>
+<div class="nav-group">Track B · 引擎与 KV</div>
+<a class="nav-l3" data-id="B1" href="../hints/b1_reservation_ledger.html"><span class="nid">B1</span>原子准入账本：预留、lease 过期回收、epoch fencing</a>
+<a class="nav-l3" data-id="B2" href="../hints/b2_iteration_scheduler.html"><span class="nid">B2</span>vLLM v1 调度一步：running 优先、长 prefill 上限、chunked prefill、抢占</a>
+<a class="nav-l3" data-id="B3" href="../hints/b3_quantile_admission.html"><span class="nid">B3</span>输出长度分位数预留：收缩分位数、覆盖率检验、预留门</a>
+<a class="nav-l3" data-id="B4" href="../hints/b4_engine_config_fit.html"><span class="nid">B4</span>引擎配置校验与显存可行性</a>
+<div class="nav-group">Track C · SLO、容量与成本</div>
+<a class="nav-l3" data-id="C1" href="../hints/c1_request_timeline_goodput.html"><span class="nid">C1</span>请求时间线：延迟分解、goodput 口径、截断检测</a>
+<a class="nav-l3" data-id="C2" href="../hints/c2_capacity_plan.html"><span class="nid">C2</span>容量规划：Little&#x27;s Law、KV、N+1 与 surge、P/D 盈亏平衡</a>
+<a class="nav-l3" data-id="C3" href="../hints/c3_cost_levers.html"><span class="nid">C3</span>成本杠杆：cost per good、前缀复用、量化余量、投机解码</a>
+<div class="nav-group">Track D · 诊断与发布</div>
+<a class="nav-l3" data-id="D1" href="../hints/d1_bottleneck_diagnosis.html"><span class="nid">D1</span>证据驱动的瓶颈诊断</a>
+<a class="nav-l3" data-id="D2" href="../hints/d2_pareto_config_select.html"><span class="nid">D2</span>噪声下的约束 + Pareto 配置选择</a>
+<a class="nav-l3" data-id="D3" href="../hints/d3_drain_lifecycle.html"><span class="nid">D3</span>Worker drain 状态机与 admission fence</a>
+<a class="nav-l3" data-id="D4" href="../hints/d4_canary_analysis.html"><span class="nid">D4</span>Canary 判定：Argo 的 metric 评估 + 推理 SLO 测量</a>
+<div class="nav-group">Track E · 学习闭环</div>
+<a class="nav-l3" data-id="E1" href="../hints/e1_experience_gate.html"><span class="nid">E1</span>Experience 数据闸门：join、泄漏、合法动作、截尾</a>
+<a class="nav-l3" data-id="E2" href="../hints/e2_off_policy_eval.html"><span class="nid">E2</span>离线策略评估：IPS、SNIPS、DR、ESS 与拒绝</a></nav>
+<main>
+<header class="cover"><div class="kicker">A3 · Track A · 路由 · 45 分钟 · 中</div><h1>A3 · 会话软亲和：TTL 绑定、流式 lease、spill 与 failover</h1><p class="lede">多轮会话应该回到持有它 KV 的那台 worker，但亲和只是偏好：不健康就换绑，过载就临时分流，空闲太久就忘掉，流式响应没结束就不能忘。</p><p class="small">文件: <a href="https://github.com/kzhou003/inference-cloud-drills/blob/main/mine/a3_session_affinity.py"><code>mine/a3_session_affinity.py</code></a> <span class="muted small">你的代码</span> · <a href="https://github.com/kzhou003/inference-cloud-drills/blob/main/tests/test_a3_session_affinity.py"><code>tests/test_a3_session_affinity.py</code></a> <span class="muted small">测试</span> · <a href="https://github.com/kzhou003/inference-cloud-drills/blob/main/solutions/a3_session_affinity.py"><code>solutions/a3_session_affinity.py</code></a> <span class="muted small">参考解</span></p><label class="done-row"><input type="checkbox" id="done-box" data-id="A3"> 我已完成这道题</label></header>
+<h2 id="a3-1">题面速览</h2>
+<ul>
+<li><strong>在系统中的位置</strong>：Agent 和多轮聊天每一轮都把更长的历史重新发一遍；送回同一台 worker，前缀几乎全部命中。Dynamo 在选 worker 之前先查会话绑定表（<a class="src" href="https://github.com/ai-dynamo/dynamo/blob/681b456cc251b616a0b01662bedc9f7fb03f4286/lib/router/session-affinity/src/lib.rs">session-affinity</a>）：新会话绑定到第一次服务它的 worker，TTL 内持续有效，流式响应期间由 lease 保活，绑定带版本号以便 router 副本合并。</li>
+<li><strong>你要实现</strong>：<code>rendezvous</code>、<code>AffinityTable.route / open_lease / close_lease / expire</code>。<code>stable_hash</code>、构造函数和 <code>binding()</code> 已经给出。</li>
+<li><strong>难点在这几条规则</strong>：
+<ol>
+<li>新会话或换绑：在<strong>负载未满</strong>的健康 worker 里用 rendezvous 选；都满了才在全部健康 worker 里选。</li>
+<li>绑定的 worker 不健康 → <strong>换绑</strong>（version + 1，原因 <code>failover</code>）。</li>
+<li>绑定的 worker 过载 → 这一次去别处，<strong>绑定不变</strong>（原因 <code>spill</code>）。</li>
+<li>有 lease 或 <code>now − last_seen ≤ ttl</code> 才算活；<code>hit</code> 和 <code>spill</code> 刷新 <code>last_seen</code>。</li>
+<li>版本号跨过期继续递增。</li>
+</ol>
+</li>
+</ul>
+<p><strong>验收要点</strong>：rendezvous 稳定且最小扰动 · new → hit 与版本 · 新会话避开满载 worker · spill 不改绑定、负载回落后回家 · 全满时留在原处 · failover 换绑并升版本 · TTL 与 lease · 过期后按新会话处理且版本更高 · lease 边界 · 无健康 worker 报错</p>
+<h2 id="a3-2">直觉与类比</h2>
+
+<div class="callout analogy"><div class="callout-title">类比 · 常去的理发店</div><p>你有一位固定的理发师（绑定），他记得你的发型（KV 缓存）。他今天排满了，你就临时找隔壁的师傅剪一次（spill），但下次还是先找他；他离职了，你才正式换一位固定理发师（failover，版本 +1）。半年没去，店里就不再记得你（TTL 过期）。不过只要你还坐在椅子上（lease：流式响应没结束），无论多久都不会被“忘掉”。</p>
+</div>
+<h2 id="a3-3">图解：route() 的四个分支</h2>
+
+<figure class="flow"><div class="flow-head">一次 route 的决策<span class="flow-hint">悬停节点查看连接</span></div><div class="flow-body" data-flow="{&quot;title&quot;: &quot;一次 route 的决策&quot;, &quot;nodes&quot;: [{&quot;id&quot;: &quot;in&quot;, &quot;c&quot;: 0.0, &quot;r&quot;: 0.5, &quot;t&quot;: &quot;route(session)&quot;, &quot;s&quot;: &quot;loads, max_load&quot;, &quot;k&quot;: &quot;dark&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;live&quot;, &quot;c&quot;: 1.0, &quot;r&quot;: 0.5, &quot;t&quot;: &quot;绑定还活着？&quot;, &quot;s&quot;: &quot;lease 或 TTL 内&quot;, &quot;k&quot;: &quot;warn&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;new&quot;, &quot;c&quot;: 2.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;new / failover&quot;, &quot;s&quot;: &quot;rendezvous 选&quot;, &quot;k&quot;: &quot;acc&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;hit&quot;, &quot;c&quot;: 3.0, &quot;r&quot;: 0.5, &quot;t&quot;: &quot;hit&quot;, &quot;s&quot;: &quot;回到原 worker&quot;, &quot;k&quot;: &quot;pass&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;spill&quot;, &quot;c&quot;: 3.0, &quot;r&quot;: 1.3, &quot;t&quot;: &quot;spill&quot;, &quot;s&quot;: &quot;这次去别处&quot;, &quot;k&quot;: &quot;vio&quot;, &quot;w&quot;: 1.0}], &quot;edges&quot;: [{&quot;a&quot;: &quot;in&quot;, &quot;b&quot;: &quot;live&quot;, &quot;t&quot;: &quot;&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: false}, {&quot;a&quot;: &quot;live&quot;, &quot;b&quot;: &quot;new&quot;, &quot;t&quot;: &quot;否&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: false}, {&quot;a&quot;: &quot;live&quot;, &quot;b&quot;: &quot;hit&quot;, &quot;t&quot;: &quot;健康未满&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: false}, {&quot;a&quot;: &quot;live:b&quot;, &quot;b&quot;: &quot;spill:l&quot;, &quot;t&quot;: &quot;过载&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: false}], &quot;groups&quot;: [], &quot;cfg&quot;: {&quot;cw&quot;: 180.0, &quot;rh&quot;: 100.0, &quot;nw&quot;: 150.0}}"></div><figcaption>“否”分支包括两种情况：绑定已失效（新会话），或原 worker 不在 <code>loads</code> 里（不健康，failover，版本 +1）。spill 不改绑定，这是“软”亲和的核心：过载通常很短，换绑会让会话在两台 worker 之间来回跳，两边的缓存都浪费。</figcaption></figure>
+<h2 id="a3-4">逐步演示</h2>
+
+<div class="stepper"><div class="st-head"><span class="st-title">▶ 会话 chat-42，3 台 worker，max_load = 8，TTL = 30 s</span><span class="st-count"></span><span class="st-ctrl"><button type="button" class="btn st-play" data-play="▶ 自动播放" data-pause="❚❚ 暂停">▶ 自动播放</button><button type="button" class="btn st-prev">← 上一步</button><button type="button" class="btn primary st-next">下一步 →</button></span></div><div class="st-dots"></div><div class="st-diagram"><figure class="flow"><div class="flow-body" data-flow="{&quot;title&quot;: &quot;&quot;, &quot;nodes&quot;: [{&quot;id&quot;: &quot;w0&quot;, &quot;c&quot;: 0.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;w0&quot;, &quot;s&quot;: &quot;&quot;, &quot;k&quot;: &quot;acc&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;w1&quot;, &quot;c&quot;: 1.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;w1&quot;, &quot;s&quot;: &quot;&quot;, &quot;k&quot;: &quot;acc&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;w2&quot;, &quot;c&quot;: 2.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;w2&quot;, &quot;s&quot;: &quot;&quot;, &quot;k&quot;: &quot;acc&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;tb&quot;, &quot;c&quot;: 1.0, &quot;r&quot;: 1.0, &quot;t&quot;: &quot;绑定表&quot;, &quot;s&quot;: &quot;chat-42 →&quot;, &quot;k&quot;: &quot;teal&quot;, &quot;w&quot;: 1.0}], &quot;edges&quot;: [{&quot;a&quot;: &quot;w1:b&quot;, &quot;b&quot;: &quot;tb:t&quot;, &quot;t&quot;: &quot;&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: false}], &quot;groups&quot;: [], &quot;cfg&quot;: {&quot;cw&quot;: 180.0, &quot;rh&quot;: 84.0, &quot;nw&quot;: 140.0}}"></div></figure></div><div class="st-body"><div class="step" data-hl="w1,tb"><div class="step-title">1. t=0 新会话</div><p>rendezvous 选中 <code>w1</code>：返回 <code>('w1', 'new')</code>，绑定 <code>{worker: w1, version: 1}</code>。</p>
+</div><div class="step" data-hl="w0"><div class="step-title">2. t=5 w1 满载</div><p><code>w1</code> 的负载到 8，在其余未满的 worker 里用 rendezvous 选：<code>('w0', 'spill')</code>。绑定仍是 <code>w1</code>，版本仍是 1，<code>last_seen = 5</code>。</p>
+</div><div class="step" data-hl="w1"><div class="step-title">3. t=6 w1 恢复</div><p>负载降到 1：<code>('w1', 'hit')</code>。缓存还在 w1 上，回家。</p>
+</div><div class="step" data-hl="w0,tb"><div class="step-title">4. t=7 w1 下线</div><p><code>w1</code> 不在 <code>loads</code> 里：<code>('w0', 'failover')</code>，绑定变成 <code>{worker: w0, version: 2}</code>。</p>
+</div><div class="step" data-hl="tb"><div class="step-title">5. t=38 expire</div><p>没有 lease，<code>38 − 7 &gt; 30</code>：<code>expire(38)</code> 返回 <code>['chat-42']</code>，绑定被删除。</p>
+</div></div></div>
+<h2 id="a3-5">易错点</h2>
+<ul>
+<li><strong>用 <code>hash(key) % N</code> 选 worker。</strong> 扩缩一台 worker，几乎所有会话都换了地方，缓存同时失效。rendezvous 只移动原本落在那台 worker 上的会话。<code>test_rendezvous_is_stable_and_minimal_disruption</code>。</li>
+<li><strong>过载时换绑。</strong> 会话在 worker 之间来回跳，每次跳都丢一次缓存。<code>test_spill_keeps_binding_and_returns_when_load_drops</code>。</li>
+<li><strong>把亲和当硬约束。</strong> 绑定的 worker 挂了还坚持送过去 = 这个会话的所有请求失败。<code>test_failover_rebinds_and_bumps_version</code>。</li>
+<li><strong>只看 TTL、不看 lease。</strong> 一个 5 分钟的长生成在第 30 秒被“过期”，下一轮被送去别处，缓存白白丢失。<code>test_ttl_expiry_and_lease_extension</code>。</li>
+<li><strong>过期后版本号从 1 重新开始。</strong> 副本之间按版本合并，一个陈旧副本的“v1 → w0”可能覆盖你更新的绑定。<code>test_expired_binding_routes_as_new_with_higher_version</code>。</li>
+</ul>
+<h2 id="a3-6">三级提示</h2>
+
+<details class="hint l1"><summary><span class="lvl">L1</span>I/O 示例与关键问题<span class="spoiler-note">方向（轻度剧透）</span></summary><div class="body"><pre><code class="language-python">t = AffinityTable(30); L = {&quot;w0&quot;: 0, &quot;w1&quot;: 0, &quot;w2&quot;: 0}
+t.route(&quot;chat-42&quot;, 0, L, 8)      # ('w1', 'new')
+L[&quot;w1&quot;] = 8
+t.route(&quot;chat-42&quot;, 5, L, 8)      # ('w0', 'spill')   binding still w1, version 1
+L[&quot;w1&quot;] = 1
+t.route(&quot;chat-42&quot;, 6, L, 8)      # ('w1', 'hit')
+del L[&quot;w1&quot;]
+t.route(&quot;chat-42&quot;, 7, L, 8)      # ('w0', 'failover') binding w0, version 2
+t.expire(38)                      # ['chat-42']
+</code></pre>
+<h4>关键问题</h4>
+<ol>
+<li>rendezvous 为什么比 <code>hash % N</code> 更适合做会话路由？</li>
+<li>过载时为什么不换绑？</li>
+<li>lease 解决了 TTL 的什么问题？</li>
+<li>版本号用来干什么？</li>
+</ol>
+</div></details>
+
+<details class="hint l2"><summary><span class="lvl">L2</span>思路与常见坑<span class="spoiler-note">拆解与常见坑（中度剧透）</span></summary><div class="body"><ul>
+<li><code>rendezvous</code>：<code>max(workers, key=lambda w: (stable_hash(key, w), w))</code>。</li>
+<li><code>route</code>：
+<ol>
+<li><code>loads</code> 为空报错；<code>under = [w for w, n in loads.items() if n &lt; max_load]</code>。</li>
+<li>取绑定 <code>b</code>；不活（无 lease 且超过 TTL）就当作 <code>None</code>。</li>
+<li><code>b is None</code> 或 <code>b[&quot;worker&quot;] not in loads</code>：在 <code>under or list(loads)</code> 里 rendezvous，写入新绑定（version = 旧版本 + 1，leases 沿用旧值），原因 <code>new</code> 或 <code>failover</code>。</li>
+<li>否则刷新 <code>last_seen</code>；未满返回 <code>hit</code>；满了在 <code>under</code> 中除自己以外的 worker 里 rendezvous，没有就留在原处，原因都是 <code>spill</code>。</li>
+</ol>
+</li>
+<li><code>expire</code>：先收集要删的 key（排序），再删，别在遍历字典时修改它。</li>
+</ul>
+</div></details>
+
+<details class="hint l3"><summary><span class="lvl">L3</span>详解：答案<span class="spoiler-note">几乎是答案（重度剧透）</span></summary><div class="body"><details class="answer"><summary>关键问题答案</summary><div class="body"><ol>
+<li>每个 key 对每台 worker 有一个独立的随机权重，选最大的那台。删掉一台，只有以它为最大的那些 key 需要重新选；加一台，只有新 worker 权重最大的那些 key 会迁移（大约 1/N）。<code>hash % N</code> 在 N 变化时几乎全部重新映射。</li>
+<li>过载通常是秒级的，缓存是分钟级的。换绑会让下一轮回不去，而原 worker 上的前缀 KV 还在；等它负载降下来，你又会因为“新绑定在别处”去别处。spill 只牺牲这一次的命中。</li>
+<li>TTL 从上一次请求开始算，但一次很长的流式生成可能远远超过 TTL；如果在生成过程中过期，用户下一轮会被送到冷的 worker。lease 让“正在服务中”的会话永不过期。</li>
+<li>多个 router 副本各自维护绑定并互相广播；合并时版本高的胜出。版本单调递增（包括过期之后），才能保证陈旧消息不会覆盖新绑定。</li>
+</ol>
+</div></details></div></details>
+<h2 id="a3-7">参考解</h2>
+
+<details class="solution"><summary><span class="lvl">✓</span>solutions/a3_session_affinity.py<span class="spoiler-note">先自己写完、跑过测试再看</span></summary><div class="body"><div class="codebox"><div class="code-head"><span class="path">solutions/a3_session_affinity.py</span><span class="muted small">129 行</span><button type="button" class="btn copy">复制</button></div><pre><code class="language-python">&quot;&quot;&quot;A3 · Session soft affinity: TTL bindings, stream leases, spill and failover — reference solution.
+
+Multi-turn chats and agents resend a growing prefix, so sending a session back to the worker that
+holds its KV saves prefill. Dynamo keeps this as a binding table (`lib/router/session-affinity`):
+a session binds to the worker that served it, the binding lives while requests keep arriving
+within a TTL, a lease keeps it alive for as long as a response is still streaming, and bindings
+are versioned so router replicas can merge them. Affinity is a *preference*: health and load win.
+
+Rules (all tested):
+
+- `route(session_id, now, loads, max_load)`: `loads` maps every currently healthy worker id to
+  its active-request count. Returns `(worker_id, reason)`:
+    * no live binding → choose `rendezvous(session_id, under)` where `under` = workers with
+      load &lt; max_load (or all healthy workers if none is under), bind, reason &quot;new&quot;;
+    * bound worker healthy and load &lt; max_load → same worker, reason &quot;hit&quot;;
+    * bound worker missing from `loads` (unhealthy / gone) → rebind as for a new session,
+      reason &quot;failover&quot;;
+    * bound worker healthy but load ≥ max_load → serve this request on the rendezvous choice
+      among the other under-limit workers (or the bound worker if there is none), keep the
+      binding unchanged, reason &quot;spill&quot;.
+  No healthy worker at all → ValueError.
+- Every bind or rebind increments that session&#x27;s `version` (1 for the first bind).
+- A binding is live if it has an open lease, or `now - last_seen &lt;= ttl_s`. &quot;hit&quot; and &quot;spill&quot;
+  refresh `last_seen`; binding sets it.
+- `open_lease(session_id)` / `close_lease(session_id)` count streams in flight; closing an unknown
+  or zero lease returns False. Closing the last lease refreshes nothing (TTL counts from last_seen).
+- `expire(now)` removes dead bindings and returns their ids sorted.
+- `rendezvous(key, workers)` = the worker with the highest `stable_hash(key, worker)` (given):
+  removing one worker only remaps the sessions that were on it.
+
+API
+    stable_hash(*parts) -&gt; int                     (given)
+    rendezvous(key, workers) -&gt; str
+    AffinityTable(ttl_s)
+        .route(session_id, now, loads, max_load) -&gt; (worker_id, reason)
+        .open_lease(session_id) -&gt; bool ; .close_lease(session_id) -&gt; bool
+        .expire(now) -&gt; list[str] ; .binding(session_id) -&gt; dict | None   (given)
+&quot;&quot;&quot;
+from __future__ import annotations
+
+import hashlib
+
+
+def stable_hash(*parts) -&gt; int:
+    &quot;&quot;&quot;A process-independent 64-bit hash.&quot;&quot;&quot;
+    return int.from_bytes(hashlib.blake2b(repr(parts).encode(), digest_size=8).digest(), &quot;big&quot;)
+
+
+def rendezvous(key: str, workers) -&gt; str:
+    &quot;&quot;&quot;Highest-random-weight choice of a worker for `key`.&quot;&quot;&quot;
+    workers = list(workers)
+    if not workers:
+        raise ValueError(&quot;no workers&quot;)
+    # Compare with `hash(key) % len(workers)`: adding or removing one worker changes len() and
+    # remaps almost every key, i.e. every session loses its cache at once. With rendezvous each
+    # key keeps its winner unless the winner itself disappears.
+    return max(workers, key=lambda w: (stable_hash(key, w), w))
+
+
+class AffinityTable:
+    def __init__(self, ttl_s: float):
+        if ttl_s &lt; 0:
+            raise ValueError(&quot;ttl_s must be non-negative&quot;)
+        self.ttl_s = ttl_s
+        self._b: dict[str, dict] = {}   # session -&gt; {&quot;worker&quot;, &quot;last_seen&quot;, &quot;leases&quot;, &quot;version&quot;}
+
+    def binding(self, session_id: str) -&gt; dict | None:
+        &quot;&quot;&quot;A copy of the binding record, or None.&quot;&quot;&quot;
+        b = self._b.get(session_id)
+        return dict(b) if b else None
+
+    def _live(self, b: dict, now: float) -&gt; bool:
+        return b[&quot;leases&quot;] &gt; 0 or now - b[&quot;last_seen&quot;] &lt;= self.ttl_s
+
+    def route(self, session_id: str, now: float, loads: dict, max_load: int) -&gt; tuple[str, str]:
+        &quot;&quot;&quot;Choose a worker for one request of `session_id`.&quot;&quot;&quot;
+        if not loads:
+            raise ValueError(&quot;no healthy workers&quot;)
+        under = [w for w, n in loads.items() if n &lt; max_load]
+        b = self._b.get(session_id)
+        if b is not None and not self._live(b, now):
+            b = None  # expired: behave exactly like a new session
+        if b is None or b[&quot;worker&quot;] not in loads:
+            # New or failover: pick by rendezvous among workers with room. Falling back to all
+            # healthy workers when everyone is full keeps the session routable; admission control,
+            # not affinity, is the place to say &quot;no&quot;.
+            target = rendezvous(session_id, under or list(loads))
+            # The version keeps counting across expiry: replicas merge bindings by version, so a
+            # stale replica&#x27;s &quot;v1 → worker A&quot; must never overwrite our newer binding.
+            old = self._b.get(session_id)
+            self._b[session_id] = {&quot;worker&quot;: target, &quot;last_seen&quot;: now,
+                                   # an expired binding has no leases; a failed-over one keeps the
+                                   # count of streams still in flight for the session
+                                   &quot;leases&quot;: old[&quot;leases&quot;] if old else 0,
+                                   &quot;version&quot;: (old[&quot;version&quot;] if old else 0) + 1}
+            return target, (&quot;failover&quot; if b is not None else &quot;new&quot;)
+        b[&quot;last_seen&quot;] = now
+        if loads[b[&quot;worker&quot;]] &lt; max_load:
+            return b[&quot;worker&quot;], &quot;hit&quot;
+        # Soft affinity: the bound worker is healthy but full. Serve this request elsewhere and
+        # KEEP the binding, because the cache is still there and the overload is usually brief.
+        # Rebinding here would make the session flap between workers and lose its cache twice.
+        others = [w for w in under if w != b[&quot;worker&quot;]]
+        if not others:
+            return b[&quot;worker&quot;], &quot;spill&quot;
+        return rendezvous(session_id, others), &quot;spill&quot;
+
+    def open_lease(self, session_id: str) -&gt; bool:
+        &quot;&quot;&quot;Mark one more response stream in flight for this session.&quot;&quot;&quot;
+        b = self._b.get(session_id)
+        if b is None:
+            return False
+        b[&quot;leases&quot;] += 1
+        return True
+
+    def close_lease(self, session_id: str) -&gt; bool:
+        &quot;&quot;&quot;Mark one stream finished. False for unknown sessions or no open lease.&quot;&quot;&quot;
+        b = self._b.get(session_id)
+        if b is None or b[&quot;leases&quot;] == 0:
+            return False
+        b[&quot;leases&quot;] -= 1
+        return True
+
+    def expire(self, now: float) -&gt; list[str]:
+        &quot;&quot;&quot;Drop bindings that are neither leased nor seen within the TTL.&quot;&quot;&quot;
+        dead = sorted(s for s, b in self._b.items() if not self._live(b, now))
+        for s in dead:
+            del self._b[s]
+        return dead</code></pre></div></div></details>
+<h2 id="a3-8">面试官追问 &amp; 对照源码</h2>
+<ul>
+<li><strong>“亲和和 KV-aware 路由冲突吗？”</strong> 会话亲和是一个强先验：同一会话几乎必然命中原 worker。KV-aware 打分（A2）能得出同样结论，但需要准确的缓存索引；亲和表便宜得多。常见做法是亲和优先、但让 A2 的负载项在过载时否决它，也就是本题的 spill。</li>
+<li><strong>“热点会话怎么办？”</strong> 一个超大客户的所有会话 rendezvous 到同一台 worker 时会打满它。spill 处理短时过载；长期热点要靠“有界负载的一致性哈希”（bounded-load consistent hashing）或把该租户拆到独立池。</li>
+<li><strong>“副本之间怎么同步？”</strong> Dynamo 用 <code>AffinityBindingEvent</code> 广播绑定变化，按版本合并（<a class="src" href="https://github.com/ai-dynamo/dynamo/blob/681b456cc251b616a0b01662bedc9f7fb03f4286/lib/router/session-affinity/src/lib.rs">lib.rs</a> 模块注释）。追问时说清楚“最终一致 + 版本单调”比强一致便宜，而偶尔选错 worker 只损失一次缓存命中。</li>
+</ul>
+
+<nav class="pager"><a href="a2_kv_overlap_cost.html">← 上一题 A2</a><a href="b1_reservation_ledger.html">B1 下一题 →</a></nav>
+</main>
+<aside class="outline" aria-label="outline"><div class="ttl">本页内容</div>
+<a class="o2" href="#a3-1">题面速览</a>
+<a class="o2" href="#a3-2">直觉与类比</a>
+<a class="o2" href="#a3-3">图解：route() 的四个分支</a>
+<a class="o2" href="#a3-4">逐步演示</a>
+<a class="o2" href="#a3-5">易错点</a>
+<a class="o2" href="#a3-6">三级提示</a>
+<a class="o2" href="#a3-7">参考解</a>
+<a class="o2" href="#a3-8">面试官追问 &amp; 对照源码</a></aside>
+</div>
+<button class="theme-btn" type="button" id="theme-btn">◐ 主题</button>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/rust.min.js"></script>
+<script>
+/* ai-infra-dev-skills · shared page behaviour. Pure DOM, no dependencies, works from file:// and in print. */
+(function () {
+  "use strict";
+  var NS = "http://www.w3.org/2000/svg";
+  var BODY = document.body || document.documentElement;
+  var KEY = (BODY.getAttribute && BODY.getAttribute("data-store")) || "aids";
+  var store = {
+    get: function (k, d) { try { var v = localStorage.getItem(KEY + ":" + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set: function (k, v) { try { localStorage.setItem(KEY + ":" + k, JSON.stringify(v)); } catch (e) {} }
+  };
+  var PRINT = /[?&]print\b/.test(location.search) || window.__PRINT__;
+  function each(sel, fn, root) { Array.prototype.forEach.call((root || document).querySelectorAll(sel), fn); }
+
+  // ------------------------------------------------------------------ theme
+  function applyTheme(t) { if (t) document.documentElement.setAttribute("data-theme", t); else document.documentElement.removeAttribute("data-theme"); }
+  applyTheme(PRINT ? "light" : store.get("theme", null));
+  function initTheme() {
+    var b = document.getElementById("theme-btn"); if (!b) return;
+    b.addEventListener("click", function () {
+      var cur = document.documentElement.getAttribute("data-theme");
+      var dark = cur ? cur === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+      applyTheme(dark ? "light" : "dark"); store.set("theme", dark ? "light" : "dark");
+    });
+  }
+
+  // ------------------------------------------------------------------ flow diagrams (React-Flow style, static SVG)
+  function el(tag, attrs, parent) { var e = document.createElementNS(NS, tag); for (var k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+  function txt(parent, x, y, s, cls, anchor) { var t = el("text", { x: x, y: y, "class": cls, "text-anchor": anchor || "middle" }, parent); t.textContent = s; return t; }
+  function renderFlow(host, spec) {
+    var cfg = spec.cfg || {}, CW = cfg.cw || 200, RH = cfg.rh || 88, NW = cfg.nw || 160, PAD = 26;
+    var N = {}, maxX = 0, maxY = 0;
+    spec.nodes.forEach(function (n) {
+      var w = NW * n.w, h = n.s ? 52 : 38, x = PAD + n.c * CW, y = PAD + 14 + n.r * RH;
+      N[n.id] = { n: n, x: x, y: y, w: w, h: h, cx: x + w / 2, cy: y + h / 2 };
+      maxX = Math.max(maxX, x + w); maxY = Math.max(maxY, y + h);
+    });
+    var groups = (spec.groups || []).map(function (g) {
+      var x0 = PAD + g.c0 * CW - 14, y0 = PAD + 14 + g.r0 * RH - 28, x1 = PAD + g.c1 * CW + NW + 14, y1 = PAD + 14 + g.r1 * RH + 52 + 14;
+      maxX = Math.max(maxX, x1); maxY = Math.max(maxY, y1); return { g: g, x0: x0, y0: y0, x1: x1, y1: y1 };
+    });
+    var W = maxX + PAD, H = maxY + PAD;
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, width: W, role: "img", "aria-label": spec.title });
+    var uid = "f" + Math.random().toString(36).slice(2, 8);
+    var pat = el("pattern", { id: uid + "dot", width: 16, height: 16, patternUnits: "userSpaceOnUse" }, el("defs", {}, svg));
+    el("circle", { cx: 1, cy: 1, r: 1, "class": "f-bgdot" }, pat);
+    var bg = el("rect", { x: 0, y: 0, width: W, height: H, fill: "url(#" + uid + "dot)" }, svg);
+    groups.forEach(function (G) {
+      var gg = el("g", { "class": "f-grp" + (G.g.k ? " k-" + G.g.k : "") }, svg);
+      el("rect", { x: G.x0, y: G.y0, width: G.x1 - G.x0, height: G.y1 - G.y0, rx: 10 }, gg);
+      txt(gg, G.x0 + 10, G.y0 + 15, G.g.t, "", "start");
+    });
+    var edgeLayer = el("g", {}, svg), nodeLayer = el("g", {}, svg), topLayer = el("g", {}, svg);
+    function side(A, B) {
+      var dx = B.cx - A.cx, dy = B.cy - A.cy;
+      if (Math.abs(dx) >= Math.abs(dy) * 0.9) return dx >= 0 ? ["r", "l"] : ["l", "r"];
+      return dy >= 0 ? ["b", "t"] : ["t", "b"];
+    }
+    function port(P, s) { return s === "r" ? [P.x + P.w, P.cy] : s === "l" ? [P.x, P.cy] : s === "t" ? [P.cx, P.y] : [P.cx, P.y + P.h]; }
+    function dir(s) { return s === "r" ? [1, 0] : s === "l" ? [-1, 0] : s === "t" ? [0, -1] : [0, 1]; }
+    var nodeEdges = {};
+    spec.edges.forEach(function (e) {
+      var as = e.a.split(":"), bs = e.b.split(":"), A = N[as[0]], B = N[bs[0]];
+      var auto = side(A, B), sa = as[1] || auto[0], sb = bs[1] || auto[1];
+      var p0 = port(A, sa), p3 = port(B, sb), d0 = dir(sa), d3 = dir(sb);
+      var dist = Math.hypot(p3[0] - p0[0], p3[1] - p0[1]), off = Math.max(36, Math.min(140, dist * 0.45));
+      if (sa === sb) off = Math.max(off, 60);
+      var p1 = [p0[0] + d0[0] * off, p0[1] + d0[1] * off], p2 = [p3[0] + d3[0] * (off + 6), p3[1] + d3[1] * (off + 6)];
+      var end = [p3[0] + d3[0] * 8, p3[1] + d3[1] * 8];
+      var k = e.k ? " k-" + e.k : "", eid = as[0] + ">" + bs[0];
+      var path = el("path", { d: "M" + p0 + " C" + p1 + " " + p2 + " " + end, "class": "f-e" + k + (e.anim ? " anim" : "") + (e.dash ? " dash" : ""), "data-edge": eid }, edgeLayer);
+      // arrowhead: tip on the target port, body outside the node, drawn above the nodes
+      var bx = p3[0] + d3[0] * 9, by = p3[1] + d3[1] * 9;
+      var ah = el("path", { d: "M" + p3 + " L" + (bx + d3[1] * 4.5) + "," + (by - d3[0] * 4.5) + " L" + (bx - d3[1] * 4.5) + "," + (by + d3[0] * 4.5) + " z", "class": "f-ah" + k, "data-edge": eid }, topLayer);
+      var items = [path, ah];
+      if (e.t) {
+        var t = 0.5, mx = Math.pow(1 - t, 3) * p0[0] + 3 * Math.pow(1 - t, 2) * t * p1[0] + 3 * (1 - t) * t * t * p2[0] + t * t * t * end[0];
+        var my = Math.pow(1 - t, 3) * p0[1] + 3 * Math.pow(1 - t, 2) * t * p1[1] + 3 * (1 - t) * t * t * p2[1] + t * t * t * end[1];
+        var lg = el("g", { "class": "f-el", "data-edge": eid }, topLayer);
+        var tw = 12; for (var ci = 0; ci < e.t.length; ci++) tw += e.t.charCodeAt(ci) > 0x2E7F ? 11.5 : 6.6; tw = Math.max(24, tw);
+        var horiz = (sa === "l" || sa === "r") && (sb === "l" || sb === "r");
+        var gap = horiz ? Math.abs(end[0] - p0[0]) : Math.abs(end[1] - p0[1]);
+        if (horiz && tw > gap - 6) my = Math.min(p0[1], end[1]) - 15;
+        else if (!horiz && sa !== sb && 20 > gap - 4) mx = Math.max(p0[0], end[0]) + tw / 2 + 8;
+        el("rect", { x: mx - tw / 2, y: my - 10, width: tw, height: 18, rx: 5 }, lg);
+        txt(lg, mx, my + 3.5, e.t, "");
+        items.push(lg);
+      }
+      [as[0], bs[0]].forEach(function (id) { (nodeEdges[id] = nodeEdges[id] || []).push({ items: items, other: id === as[0] ? bs[0] : as[0] }); });
+    });
+    var nodeEls = {};
+    spec.nodes.forEach(function (n) {
+      var P = N[n.id], g = el("g", { "class": "f-node" + (n.k ? " k-" + n.k : ""), "data-node": n.id }, nodeLayer);
+      el("rect", { x: P.x, y: P.y, width: P.w, height: P.h, rx: 9, "class": "f-box" }, g);
+      txt(g, P.cx, P.y + (n.s ? 21 : 23.5), n.t, "f-t");
+      if (n.s) txt(g, P.cx, P.y + 39, n.s, "f-s");
+      [[P.x, P.cy], [P.x + P.w, P.cy], [P.cx, P.y], [P.cx, P.y + P.h]].forEach(function (h) { el("circle", { cx: h[0], cy: h[1], r: 2.6, "class": "f-handle" }, g); });
+      nodeEls[n.id] = g;
+      g.addEventListener("mouseenter", function () {
+        if (svg.classList.contains("f-step")) return;
+        svg.classList.add("f-on"); g.classList.add("hl");
+        (nodeEdges[n.id] || []).forEach(function (c) { c.items.forEach(function (x) { x.classList.add("hl"); }); nodeEls[c.other].classList.add("hl"); });
+      });
+      g.addEventListener("mouseleave", function () {
+        if (svg.classList.contains("f-step")) return;
+        svg.classList.remove("f-on"); each(".hl", function (x) { x.classList.remove("hl"); }, svg);
+      });
+    });
+    host.appendChild(svg);
+    try {   // grow the canvas to whatever was drawn (loop edges can swing outside the grid)
+      var bb = svg.getBBox(), x0 = Math.min(0, bb.x - 12), y0 = Math.min(0, bb.y - 12);
+      var x1 = Math.max(W, bb.x + bb.width + 12), y1 = Math.max(H, bb.y + bb.height + 12);
+      svg.setAttribute("viewBox", x0 + " " + y0 + " " + (x1 - x0) + " " + (y1 - y0)); svg.setAttribute("width", x1 - x0);
+      bg.setAttribute("x", x0); bg.setAttribute("y", y0); bg.setAttribute("width", x1 - x0); bg.setAttribute("height", y1 - y0);
+    } catch (err) {}
+  }
+  function initFlows() {
+    each(".flow-body[data-flow]", function (h) {
+      try { renderFlow(h, JSON.parse(h.getAttribute("data-flow"))); } catch (e) { h.textContent = "diagram error: " + e; }
+    });
+  }
+
+  // ------------------------------------------------------------------ steppers (with flow highlighting + autoplay)
+  function initStepper(root) {
+    var steps = Array.prototype.slice.call(root.querySelectorAll(":scope > .st-body > .step"));
+    if (!steps.length) return;
+    root.classList.add("js");
+    var count = root.querySelector(".st-count"), prev = root.querySelector(".st-prev"), next = root.querySelector(".st-next");
+    var play = root.querySelector(".st-play"), dotsBox = root.querySelector(".st-dots"), dia = root.querySelector(".st-diagram");
+    var seen = {}, cur = 0, timer = null;
+    var dots = steps.map(function (s, i) {
+      var b = document.createElement("button"); b.className = "st-dot"; b.type = "button"; b.textContent = String(i + 1);
+      b.title = (s.querySelector(".step-title") || {}).textContent || "";
+      b.addEventListener("click", function () { stop(); show(i); }); dotsBox.appendChild(b); return b;
+    });
+    function show(i) {
+      cur = Math.max(0, Math.min(steps.length - 1, i)); seen[cur] = true;
+      steps.forEach(function (s, j) { s.classList.toggle("active", j === cur); });
+      dots.forEach(function (d, j) { d.classList.toggle("on", j === cur); d.classList.toggle("seen", !!seen[j]); });
+      count.textContent = (cur + 1) + " / " + steps.length; prev.disabled = cur === 0; next.disabled = cur === steps.length - 1;
+      if (!dia) return;
+      var hl = (steps[cur].getAttribute("data-hl") || "").split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+      each("svg", function (svg) { svg.classList.toggle("f-step", hl.length > 0); }, dia);
+      each("[data-node]", function (n) { n.classList.toggle("hl", hl.indexOf(n.getAttribute("data-node")) >= 0); }, dia);
+      each("[data-edge]", function (e) { var ab = e.getAttribute("data-edge").split(">"); e.classList.toggle("hl", hl.indexOf(ab[0]) >= 0 && hl.indexOf(ab[1]) >= 0); }, dia);
+    }
+    function stop() { if (timer) { clearInterval(timer); timer = null; play.textContent = play.getAttribute("data-play"); } }
+    play.addEventListener("click", function () {
+      if (timer) { stop(); return; }
+      if (cur === steps.length - 1) show(0);
+      play.textContent = play.getAttribute("data-pause");
+      timer = setInterval(function () { if (cur >= steps.length - 1) stop(); else show(cur + 1); }, 2600);
+    });
+    prev.addEventListener("click", function () { stop(); show(cur - 1); });
+    next.addEventListener("click", function () { stop(); show(cur + 1); });
+    root.setAttribute("tabindex", "0");
+    root.addEventListener("keydown", function (e) {
+      if (e.target !== root) return;
+      if (e.key === "ArrowRight") { stop(); show(cur + 1); e.preventDefault(); }
+      if (e.key === "ArrowLeft") { stop(); show(cur - 1); e.preventDefault(); }
+    });
+    show(0);
+  }
+
+  // ------------------------------------------------------------------ tabs, copy, scroll-spy, progress
+  function initTabs() {
+    each(".tabs", function (t) {
+      var btns = t.querySelectorAll(":scope > .tab-heads > .tab-btn"), panes = t.querySelectorAll(":scope > .tab-pane");
+      Array.prototype.forEach.call(btns, function (b, i) {
+        b.addEventListener("click", function () {
+          Array.prototype.forEach.call(btns, function (x, j) { x.classList.toggle("on", i === j); });
+          Array.prototype.forEach.call(panes, function (x, j) { x.classList.toggle("on", i === j); });
+        });
+      });
+    });
+  }
+  function initCopy() {
+    each(".codebox .copy", function (b) {
+      b.addEventListener("click", function () {
+        var code = b.closest(".codebox").querySelector("code").innerText, label = b.textContent;
+        var done = function () { b.textContent = BODY.getAttribute("data-copied") || "✓"; setTimeout(function () { b.textContent = label; }, 1200); };
+        if (navigator.clipboard) navigator.clipboard.writeText(code).then(done, function () {}); else done();
+      });
+    });
+  }
+  function initSpy() {
+    var links = Array.prototype.slice.call(document.querySelectorAll(".sidebar a[href^='#'], .outline a[href^='#']"));
+    if (!links.length) return;
+    var targets = links.map(function (a) { return document.getElementById(decodeURIComponent(a.getAttribute("href").slice(1))); });
+    function onScroll() {
+      var best = -1;
+      targets.forEach(function (t, i) { if (t && t.getBoundingClientRect().top < 130) best = i; });
+      var id = best >= 0 && targets[best] ? targets[best].id : null;
+      links.forEach(function (a) { a.classList.toggle("cur", !!id && a.getAttribute("href") === "#" + id); });
+    }
+    addEventListener("scroll", onScroll, { passive: true }); onScroll();
+  }
+  function initProgress() {
+    var done = store.get("done", {}) || {};
+    var box = document.getElementById("done-box");
+    if (box) {
+      var id = box.getAttribute("data-id"); box.checked = !!done[id];
+      box.addEventListener("change", function () { var d = store.get("done", {}) || {}; if (box.checked) d[id] = true; else delete d[id]; store.set("done", d); });
+    }
+    each(".sidebar a[data-id]", function (a) { a.classList.toggle("done", !!done[a.getAttribute("data-id")]); });
+    var cards = document.querySelectorAll(".card[data-id]");
+    if (!cards.length) return;
+    function refresh() {
+      var d = store.get("done", {}) || {}, n = 0, mins = 0, total = 0;
+      Array.prototype.forEach.call(cards, function (c) {
+        var m = +c.getAttribute("data-min") || 0, on = !!d[c.getAttribute("data-id")]; total += m;
+        c.classList.toggle("done", on); var cb = c.querySelector("input.chk"); if (cb) cb.checked = on;
+        if (on) { n += 1; mins += m; }
+      });
+      var bar = document.getElementById("prog-bar"), t = document.getElementById("prog-text");
+      if (bar) bar.style.width = (100 * n / cards.length).toFixed(1) + "%";
+      if (t) t.textContent = (t.getAttribute("data-fmt") || "{n} / {N} · {m} / {M} min")
+        .replace("{n}", n).replace("{N}", cards.length).replace("{m}", mins).replace("{M}", total);
+    }
+    each("input.chk", function (cb) {
+      cb.addEventListener("click", function (e) { e.stopPropagation(); });
+      cb.addEventListener("change", function () {
+        var d = store.get("done", {}) || {}, id = cb.closest(".card").getAttribute("data-id");
+        if (cb.checked) d[id] = true; else delete d[id]; store.set("done", d); refresh();
+      });
+    });
+    refresh();
+  }
+
+  function boot() {
+    initTheme(); initFlows(); each(".stepper", initStepper); initTabs(); initCopy(); initSpy(); initProgress();
+    if (window.hljs) each("pre code[class*='language-']", function (c) { try { window.hljs.highlightElement(c); } catch (e) {} });
+    if (PRINT) each("details", function (d) { d.open = true; });
+    document.documentElement.setAttribute("data-ready", "1");
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
+})();
+
+</script>
+</body>
+</html>

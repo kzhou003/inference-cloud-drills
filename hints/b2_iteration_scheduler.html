@@ -1,0 +1,799 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B2 · vLLM v1 调度一步：running 优先、长 prefill 上限、chunked prefill、抢占</title>
+
+<style>
+/* ai-infra-dev-skills · shared page styles (reports, knowledge pages, hint pages). No dependencies. */
+:root {
+  --bg: #f7f6f2; --surface: #ffffff; --surface-2: #f0eee8; --border: #dedad0;
+  --text: #22211e; --muted: #6b675e; --accent: #2f6fdb; --accent-soft: #e3ecfb;
+  --code-bg: #f3f1ea; --hl: #ffb020; --hl-soft: #fff1d6;
+  --l1: #2e8b57; --l1-soft: #e4f3ea; --l2: #b7791f; --l2-soft: #fbf0dc; --l3: #c0392b; --l3-soft: #fbe5e2;
+  --ok: #2e8b57; --bad: #c0392b; --warn: #b7791f; --idea: #7a4fc4;
+  --tk-kw: #8a3ab9; --tk-str: #2f7d32; --tk-num: #b5541c; --tk-com: #8a867c; --tk-fn: #2457b8; --tk-type: #0f7b8a;
+  --shadow: 0 1px 2px rgba(0,0,0,.05), 0 2px 8px rgba(0,0,0,.04); --radius: 10px;
+  --font: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei",
+          system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "JetBrains Mono", "SFMono-Regular", "Cascadia Code", Menlo, Consolas, "Noto Sans Mono CJK SC", monospace;
+  --left: 268px; --right: 220px; color-scheme: light;
+  /* diagram palette */
+  --f-dot: #d9d5cb; --f-acc: #2f6fdb; --f-acc-bg: #e3ecfb; --f-warn: #b7791f; --f-warn-bg: #fbf0dc; --f-pass: #2e8b57;
+  --f-pass-bg: #e4f3ea; --f-vio: #7a4fc4; --f-vio-bg: #efe8fb; --f-teal: #0f7b8a; --f-teal-bg: #e0f2f4;
+  --f-todo: #c0392b; --f-todo-bg: #fbe5e2;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #17181b; --surface: #1f2125; --surface-2: #26282d; --border: #363a41; --text: #e6e4df; --muted: #a19d94;
+  --accent: #7aa7ff; --accent-soft: #23314d; --code-bg: #1b1d21; --hl: #ffc14d; --hl-soft: #3a2f14;
+  --l1: #5cc98b; --l1-soft: #1d3327; --l2: #e6b25c; --l2-soft: #3a2f1b; --l3: #f08070; --l3-soft: #3d2320;
+  --ok: #5cc98b; --bad: #f08070; --warn: #e6b25c; --idea: #b79cf0;
+  --tk-kw: #d19ef0; --tk-str: #8fd18f; --tk-num: #f0a35e; --tk-com: #7f7b73; --tk-fn: #8cb4ff; --tk-type: #5cc9d6;
+  --shadow: 0 1px 2px rgba(0,0,0,.4); color-scheme: dark;
+  --f-dot: #30333a; --f-acc: #7aa7ff; --f-acc-bg: #23314d; --f-warn: #e6b25c; --f-warn-bg: #3a2f1b; --f-pass: #5cc98b;
+  --f-pass-bg: #1d3327; --f-vio: #b79cf0; --f-vio-bg: #2c2440; --f-teal: #5cc9d6; --f-teal-bg: #163238;
+  --f-todo: #f08070; --f-todo-bg: #3d2320; } }
+:root[data-theme="dark"] {
+  --bg: #17181b; --surface: #1f2125; --surface-2: #26282d; --border: #363a41; --text: #e6e4df; --muted: #a19d94;
+  --accent: #7aa7ff; --accent-soft: #23314d; --code-bg: #1b1d21; --hl: #ffc14d; --hl-soft: #3a2f14;
+  --l1: #5cc98b; --l1-soft: #1d3327; --l2: #e6b25c; --l2-soft: #3a2f1b; --l3: #f08070; --l3-soft: #3d2320;
+  --ok: #5cc98b; --bad: #f08070; --warn: #e6b25c; --idea: #b79cf0;
+  --tk-kw: #d19ef0; --tk-str: #8fd18f; --tk-num: #f0a35e; --tk-com: #7f7b73; --tk-fn: #8cb4ff; --tk-type: #5cc9d6;
+  --shadow: 0 1px 2px rgba(0,0,0,.4); color-scheme: dark;
+  --f-dot: #30333a; --f-acc: #7aa7ff; --f-acc-bg: #23314d; --f-warn: #e6b25c; --f-warn-bg: #3a2f1b; --f-pass: #5cc98b;
+  --f-pass-bg: #1d3327; --f-vio: #b79cf0; --f-vio-bg: #2c2440; --f-teal: #5cc9d6; --f-teal-bg: #163238;
+  --f-todo: #f08070; --f-todo-bg: #3d2320; }
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: 16px; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15.5px/1.78 var(--font); overflow-x: hidden; }
+a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+.muted { color: var(--muted); } .small { font-size: 13px; }
+.btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px;
+  padding: 3px 10px; font: inherit; font-size: 13px; cursor: pointer; line-height: 1.5; }
+.btn:hover:not(:disabled) { border-color: var(--accent); } .btn:disabled { opacity: .4; cursor: default; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* ---------- layout: left nav · content · right outline (code-wiki style) ---------- */
+.layout { display: grid; grid-template-columns: var(--left) minmax(0, 1fr); }
+.layout.has-right { grid-template-columns: var(--left) minmax(0, 1fr) var(--right); }
+.sidebar, .outline { position: sticky; top: 0; height: 100vh; height: 100dvh; overflow-y: auto; scrollbar-width: thin; }
+.sidebar { border-right: 1px solid var(--border); padding: 18px 10px 40px 16px; font-size: 13.2px; }
+.sidebar .brand { display: block; font-weight: 800; font-size: 15px; margin: 0 0 12px 6px; color: var(--text); }
+.sidebar a { display: block; padding: 2px 8px; border-radius: 6px; color: var(--text); line-height: 1.5; }
+.sidebar a:hover, .outline a:hover { background: var(--surface-2); text-decoration: none; }
+.sidebar .nav-group { margin: 14px 0 2px 8px; font-size: 11.5px; font-weight: 700; letter-spacing: .06em; color: var(--muted); text-transform: uppercase; }
+.sidebar a.nav-l2 { font-weight: 650; margin-top: 6px; }
+.sidebar a.nav-l3 { padding-left: 20px; color: var(--muted); font-size: 12.6px; }
+.sidebar a.cur, .outline a.cur { background: var(--accent-soft); color: var(--accent); }
+.sidebar a .nid { font: 700 12px var(--mono); color: var(--accent); margin-right: 6px; }
+.sidebar a.done .nid::after { content: " ✓"; color: var(--ok); }
+.outline { border-left: 1px solid var(--border); padding: 22px 12px 40px; font-size: 12.6px; }
+.outline .ttl { font-weight: 700; color: var(--muted); font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; margin: 0 0 8px 6px; }
+.outline a { display: block; padding: 2px 6px; border-radius: 6px; color: var(--muted); line-height: 1.45; }
+.outline a.o3 { padding-left: 16px; }
+main { max-width: 940px; padding: 28px 40px 90px; min-width: 0; }
+.cover { padding: 30px 0 14px; border-bottom: 1px solid var(--border); margin-bottom: 10px; }
+.cover .kicker { font: 700 12px var(--mono); letter-spacing: .12em; color: var(--accent); text-transform: uppercase; }
+.cover h1 { font-size: 33px; line-height: 1.25; margin: 10px 0 10px; letter-spacing: -.01em; }
+.cover .lede { color: var(--muted); margin: 6px 0; font-size: 16px; }
+.cover .meta { font: 12.5px var(--mono); color: var(--muted); }
+.pager { display: flex; justify-content: space-between; gap: 12px; margin: 48px 0 0; padding-top: 14px; border-top: 1px solid var(--border); }
+.theme-btn { position: fixed; right: 16px; bottom: 16px; z-index: 20; border: 1px solid var(--border); background: var(--surface);
+  color: var(--text); border-radius: 999px; padding: 6px 12px; font: 13px var(--font); cursor: pointer; box-shadow: var(--shadow); }
+
+/* ---------- typography ---------- */
+h2 { font-size: 25px; margin: 60px 0 12px; padding-top: 10px; border-top: 2px solid var(--text); letter-spacing: -.01em; }
+h3 { font-size: 19px; margin: 34px 0 8px; } h4 { font-size: 16px; margin: 22px 0 6px; }
+p, li { text-wrap: pretty; }
+code { font: 0.88em var(--mono); background: var(--code-bg); padding: 1px 5px; border-radius: 5px; overflow-wrap: anywhere; }
+pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; overflow-x: auto; line-height: 1.55; }
+pre code { background: none; padding: 0; font-size: 12.8px; overflow-wrap: normal; }
+a.src { font: 0.86em var(--mono); background: var(--accent-soft); padding: 1px 6px; border-radius: 5px; overflow-wrap: anywhere; }
+a.src::after { content: " ↗"; font-size: .85em; }
+.table-wrap { overflow-x: auto; margin: 12px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; background: var(--surface); }
+th, td { border: 1px solid var(--border); padding: 6px 10px; vertical-align: top; text-align: left; }
+th { background: var(--surface-2); font-weight: 650; }
+th:first-child, td:first-child { min-width: 5.5em; }
+blockquote { margin: 12px 0; padding: 4px 14px; border-left: 3px solid var(--border); color: var(--muted); }
+hr { border: 0; border-top: 1px solid var(--border); margin: 28px 0; }
+
+/* ---------- callouts ---------- */
+.callout { margin: 16px 0; padding: 10px 16px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--border); border-left-width: 4px; }
+.callout > :first-child { margin-top: 4px; } .callout > :last-child { margin-bottom: 4px; }
+.callout-title { font-weight: 700; margin-bottom: 2px; }
+.callout.key, .callout.info { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.callout.key > .callout-title, .callout.info > .callout-title { color: var(--accent); }
+.callout.warn { border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--surface)); }
+.callout.warn > .callout-title { color: var(--warn); }
+.callout.ok { border-left-color: var(--ok); background: color-mix(in srgb, var(--ok) 7%, var(--surface)); }
+.callout.idea { border-left-color: var(--idea); background: color-mix(in srgb, var(--idea) 7%, var(--surface)); }
+.callout.idea > .callout-title { color: var(--idea); }
+.callout.analogy { border-left-color: #d9822b; background: color-mix(in srgb, #d9822b 7%, var(--surface)); }
+.callout.analogy > .callout-title { color: #b8691c; }
+
+/* ---------- hints / answers / solutions ---------- */
+details.hint, details.solution { margin: 12px 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+details.hint > summary, details.solution > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 10px; padding: 8px 14px; font-weight: 650; border-radius: var(--radius); }
+details > summary::-webkit-details-marker { display: none; }
+details.hint > summary::after, details.solution > summary::after { content: "▸"; margin-left: auto; color: var(--muted); }
+details[open].hint > summary::after, details[open].solution > summary::after { content: "▾"; }
+details[open].hint > summary, details[open].solution > summary { border-bottom: 1px solid var(--border); border-radius: var(--radius) var(--radius) 0 0; }
+details.hint > .body, details.solution > .body { padding: 6px 16px 14px; }
+.lvl { display: inline-block; border-radius: 6px; padding: 0 8px; font-size: 12px; font-weight: 700; color: #fff; }
+details.hint.l1 > summary { background: var(--l1-soft); } details.hint.l1 .lvl { background: var(--l1); }
+details.hint.l2 > summary { background: var(--l2-soft); } details.hint.l2 .lvl { background: var(--l2); }
+details.hint.l3 > summary { background: var(--l3-soft); } details.hint.l3 .lvl { background: var(--l3); }
+details.solution > summary { background: var(--l3-soft); } details.solution .lvl { background: var(--l3); }
+.spoiler-note { font-size: 12px; color: var(--muted); font-weight: 400; }
+details.answer { margin: 10px 0; border: 1px dashed var(--border); border-radius: 8px; background: var(--surface); }
+details.answer > summary { cursor: pointer; padding: 6px 12px; color: var(--accent); font-size: 14px; }
+details.answer > .body { padding: 2px 14px 10px; }
+
+/* ---------- code boxes ---------- */
+.codebox { margin: 14px 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--code-bg); }
+.code-head { display: flex; align-items: center; gap: 10px; padding: 5px 10px; background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: 12.5px; }
+.code-head .path { font-family: var(--mono); font-weight: 600; } .code-head .btn { margin-left: auto; padding: 1px 8px; font-size: 12px; }
+.codebox pre { margin: 0; border: 0; border-radius: 0; max-height: 560px; }
+.hljs-keyword, .hljs-built_in { color: var(--tk-kw); } .hljs-string { color: var(--tk-str); } .hljs-number { color: var(--tk-num); }
+.hljs-comment { color: var(--tk-com); font-style: italic; } .hljs-title, .hljs-title.function_ { color: var(--tk-fn); }
+.hljs-type, .hljs-class .hljs-title { color: var(--tk-type); } .hljs-meta { color: var(--warn); }
+
+/* ---------- stepper (step-through animation) ---------- */
+.stepper { margin: 18px 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.stepper > .st-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 12px; background: var(--surface-2); border-bottom: 1px solid var(--border); border-radius: var(--radius) var(--radius) 0 0; }
+.stepper .st-title { font-weight: 650; } .stepper .st-count { color: var(--muted); font: 13px var(--mono); }
+.stepper .st-ctrl { margin-left: auto; display: flex; gap: 6px; }
+.stepper .st-dots { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 12px 0; }
+.stepper .st-dot { width: 26px; height: 22px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font: 11px var(--mono); cursor: pointer; padding: 0; }
+.stepper .st-dot.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.stepper .st-dot.seen:not(.on) { border-color: var(--accent); color: var(--accent); }
+.stepper .st-diagram { padding: 10px 12px 0; } .stepper .st-diagram figure.flow { margin: 0; box-shadow: none; }
+.stepper .step { padding: 8px 16px 12px; }
+.stepper .step > .step-title { font-weight: 650; margin: 4px 0 6px; color: var(--accent); }
+.stepper.js .step { display: none; } .stepper.js .step.active { display: block; animation: fadein .22s ease; }
+.stepper:not(.js) .step + .step { border-top: 1px dashed var(--border); }
+@keyframes fadein { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+
+/* ---------- tabs ---------- */
+.tabs { margin: 14px 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.tab-heads { display: flex; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--border); background: var(--surface-2); border-radius: var(--radius) var(--radius) 0 0; }
+.tab-btn { border: 1px solid transparent; border-bottom: 0; background: none; color: var(--muted); padding: 4px 12px; border-radius: 8px 8px 0 0; font: inherit; font-size: 13.5px; cursor: pointer; }
+.tab-btn.on { background: var(--surface); border-color: var(--border); color: var(--text); font-weight: 650; margin-bottom: -1px; }
+.tab-pane { display: none; padding: 4px 16px 10px; } .tab-pane.on { display: block; }
+
+/* ---------- cells ---------- */
+.cells { display: inline-flex; flex-wrap: wrap; gap: 3px; vertical-align: middle; }
+.cell { display: inline-block; min-width: 24px; padding: 0 5px; text-align: center; border: 1px solid var(--border); border-radius: 5px; font: 12px/20px var(--mono); background: var(--surface); }
+.cell.t { background: var(--f-acc-bg); border-color: var(--f-acc); } .cell.h { background: var(--f-vio-bg); border-color: var(--f-vio); }
+.cell.w { background: var(--f-teal-bg); border-color: var(--f-teal); } .cell.on { background: var(--hl-soft); border-color: var(--hl); font-weight: 700; }
+.cell.off { opacity: .45; } .cell.bad { background: var(--l3-soft); border-color: var(--bad); color: var(--bad); }
+.cell.ok { background: var(--l1-soft); border-color: var(--ok); color: var(--ok); } .cell.gap { border-style: dashed; }
+
+/* ---------- hub cards / progress ---------- */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 12px 0 8px; }
+.card { display: block; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 10px 14px; color: var(--text); box-shadow: var(--shadow); }
+.card:hover { border-color: var(--accent); text-decoration: none; }
+.card .cid { font: 700 12.5px var(--mono); color: var(--accent); } .card .cmeta { color: var(--muted); font-size: 12px; }
+.card .ctitle { font-weight: 650; margin: 2px 0 6px; line-height: 1.45; }
+.card .clinks { font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.card.done { border-color: var(--ok); } .card.done .cid::after { content: " ✓"; color: var(--ok); }
+.progress { height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin: 8px 0 4px; }
+.progress > div { height: 100%; width: 0; background: var(--ok); transition: width .3s; }
+.done-row { display: flex; align-items: center; gap: 8px; margin: 10px 0; font-size: 14px; }
+
+/* ---------- React-Flow-style diagrams ---------- */
+figure.flow { margin: 16px 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); overflow: hidden; }
+.flow-head { display: flex; align-items: baseline; gap: 10px; padding: 7px 12px; font-weight: 700; font-size: 14px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.flow-hint { margin-left: auto; font-weight: 400; font-size: 11.5px; color: var(--muted); }
+.flow-body { overflow-x: auto; }
+.flow-body svg { display: block; margin: 0 auto; max-width: 100%; height: auto; font-family: var(--font); }
+figure.flow figcaption { padding: 7px 12px 9px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); }
+.f-bgdot { fill: var(--f-dot); }
+.f-node rect.f-box { fill: var(--surface); stroke: var(--border); stroke-width: 1.3; filter: drop-shadow(0 1px 1.5px rgba(10,20,40,.10)); transition: stroke-width .15s, opacity .2s; }
+.f-node text.f-t { fill: var(--text); font-size: 13px; font-weight: 650; }
+.f-node text.f-s { fill: var(--muted); font-size: 11px; font-family: var(--mono); }
+.f-node .f-handle { fill: var(--surface); stroke: var(--muted); stroke-width: 1.2; }
+.f-node.k-acc rect.f-box { fill: var(--f-acc-bg); stroke: var(--f-acc); } .f-node.k-warn rect.f-box { fill: var(--f-warn-bg); stroke: var(--f-warn); }
+.f-node.k-pass rect.f-box { fill: var(--f-pass-bg); stroke: var(--f-pass); } .f-node.k-vio rect.f-box { fill: var(--f-vio-bg); stroke: var(--f-vio); }
+.f-node.k-teal rect.f-box { fill: var(--f-teal-bg); stroke: var(--f-teal); } .f-node.k-todo rect.f-box { fill: var(--f-todo-bg); stroke: var(--f-todo); }
+.f-node.k-dark rect.f-box { fill: var(--text); stroke: var(--text); } .f-node.k-dark text { fill: var(--bg) !important; }
+.f-node.k-ghost rect.f-box { fill: none; stroke-dasharray: 4 3; }
+.f-grp rect { fill: none; stroke: var(--border); stroke-width: 1.4; stroke-dasharray: 6 4; }
+.f-grp text { fill: var(--muted); font-size: 11.5px; font-family: var(--mono); }
+.f-grp.k-acc rect { fill: var(--f-acc-bg); fill-opacity: .35; stroke: var(--f-acc); } .f-grp.k-warn rect { fill: var(--f-warn-bg); fill-opacity: .45; stroke: var(--f-warn); }
+.f-grp.k-pass rect { fill: var(--f-pass-bg); fill-opacity: .45; stroke: var(--f-pass); } .f-grp.k-vio rect { fill: var(--f-vio-bg); fill-opacity: .45; stroke: var(--f-vio); }
+.f-grp.k-teal rect { fill: var(--f-teal-bg); fill-opacity: .45; stroke: var(--f-teal); } .f-grp.k-todo rect { fill: var(--f-todo-bg); fill-opacity: .45; stroke: var(--f-todo); }
+.f-e { fill: none; stroke: var(--muted); stroke-width: 1.6; transition: opacity .2s; }
+.f-e.k-acc { stroke: var(--f-acc); } .f-e.k-warn { stroke: var(--f-warn); } .f-e.k-pass { stroke: var(--f-pass); }
+.f-e.k-vio { stroke: var(--f-vio); } .f-e.k-teal { stroke: var(--f-teal); } .f-e.k-todo { stroke: var(--f-todo); }
+.f-ah { fill: var(--muted); transition: opacity .2s; } .f-ah.k-acc { fill: var(--f-acc); } .f-ah.k-warn { fill: var(--f-warn); } .f-ah.k-pass { fill: var(--f-pass); }
+.f-ah.k-vio { fill: var(--f-vio); } .f-ah.k-teal { fill: var(--f-teal); } .f-ah.k-todo { fill: var(--f-todo); }
+.f-e.dash { stroke-dasharray: 5 4; }
+.f-e.anim, .st-diagram svg.f-step .f-e.hl { stroke-dasharray: 6 4; animation: fdash .9s linear infinite; }
+@keyframes fdash { to { stroke-dashoffset: -20; } }
+@media (prefers-reduced-motion: reduce) { .f-e.anim, .st-diagram svg.f-step .f-e.hl { animation: none; } }
+.f-el rect { fill: var(--surface); stroke: var(--border); } .f-el text { fill: var(--text); font-size: 11px; font-family: var(--mono); }
+svg.f-on .f-e:not(.hl), svg.f-on .f-el:not(.hl), svg.f-on .f-ah:not(.hl), svg.f-step .f-e:not(.hl), svg.f-step .f-ah:not(.hl), svg.f-step .f-el:not(.hl) { opacity: .15; }
+svg.f-on .f-node:not(.hl), svg.f-step .f-node:not(.hl) { opacity: .35; }
+svg .f-node.hl rect.f-box { stroke-width: 2.6; }
+svg.f-step .f-node.hl rect.f-box { stroke: var(--hl); stroke-width: 3; }
+
+/* ---------- responsive / print ---------- */
+@media (max-width: 1180px) { .layout.has-right { grid-template-columns: var(--left) minmax(0, 1fr); } .outline { display: none; } }
+@media (max-width: 900px) {
+  .layout, .layout.has-right { display: block; } .sidebar, .outline { display: none; }
+  main { padding: 16px 16px 80px; } .cover h1 { font-size: 26px; } h2 { font-size: 22px; }
+}
+@media print {
+  .sidebar, .outline, .theme-btn, .flow-hint, .st-ctrl, .st-dots, .pager, .code-head .btn, .done-row, .progress, #prog-text { display: none !important; }
+  .layout, .layout.has-right { display: block; } main { max-width: none; padding: 0; }
+  body { font-size: 12.5px; background: #fff; }
+  h2 { break-before: page; margin-top: 0; } h3, h4 { break-after: avoid; }
+  .page-break { break-before: page; }
+  figure.flow, .callout, table, .stepper .step, details.answer { break-inside: avoid; }
+  .codebox pre { max-height: none !important; overflow: visible !important; white-space: pre-wrap; word-break: break-all; }
+  .stepper.js .step { display: block !important; border-top: 1px dashed var(--border); }
+  a.src::after { content: ""; }
+  .f-e.anim { animation: none; }
+}
+
+</style>
+</head>
+<body data-store="inference-cloud-drills" data-copied="已复制">
+<div class="layout has-right">
+<nav class="sidebar" aria-label="nav"><a class="brand" href="../index.html">Inference Cloud Drills</a>
+<div class="nav-group">领域知识</div>
+<a class="nav-l3" href="../knowledge/overview.html">总览：把推理云看成三条闭环</a>
+<a class="nav-l3" href="../knowledge/routing-and-engine.html">路由与引擎：围绕 KV 的两层调度</a>
+<a class="nav-l3" href="../knowledge/operations.html">运营与发布：衡量、诊断、比较、换版本</a>
+<a class="nav-l3" href="../knowledge/learning-loop.html">学习闭环：从日志到上线</a>
+<div class="nav-group">Track A · 路由</div>
+<a class="nav-l3" data-id="A1" href="../hints/a1_filter_score_pick.html"><span class="nid">A1</span>Filter → Score → Pick：可行集、拒绝原因、过期遥测</a>
+<a class="nav-l3" data-id="A2" href="../hints/a2_kv_overlap_cost.html"><span class="nid">A2</span>KV-aware 成本：链式前缀哈希、衰减的 overlap credit、softmax 选择</a>
+<a class="nav-l3" data-id="A3" href="../hints/a3_session_affinity.html"><span class="nid">A3</span>会话软亲和：TTL 绑定、流式 lease、spill 与 failover</a>
+<div class="nav-group">Track B · 引擎与 KV</div>
+<a class="nav-l3" data-id="B1" href="../hints/b1_reservation_ledger.html"><span class="nid">B1</span>原子准入账本：预留、lease 过期回收、epoch fencing</a>
+<a class="nav-l3 cur" data-id="B2" href="../hints/b2_iteration_scheduler.html"><span class="nid">B2</span>vLLM v1 调度一步：running 优先、长 prefill 上限、chunked prefill、抢占</a>
+<a class="nav-l3" data-id="B3" href="../hints/b3_quantile_admission.html"><span class="nid">B3</span>输出长度分位数预留：收缩分位数、覆盖率检验、预留门</a>
+<a class="nav-l3" data-id="B4" href="../hints/b4_engine_config_fit.html"><span class="nid">B4</span>引擎配置校验与显存可行性</a>
+<div class="nav-group">Track C · SLO、容量与成本</div>
+<a class="nav-l3" data-id="C1" href="../hints/c1_request_timeline_goodput.html"><span class="nid">C1</span>请求时间线：延迟分解、goodput 口径、截断检测</a>
+<a class="nav-l3" data-id="C2" href="../hints/c2_capacity_plan.html"><span class="nid">C2</span>容量规划：Little&#x27;s Law、KV、N+1 与 surge、P/D 盈亏平衡</a>
+<a class="nav-l3" data-id="C3" href="../hints/c3_cost_levers.html"><span class="nid">C3</span>成本杠杆：cost per good、前缀复用、量化余量、投机解码</a>
+<div class="nav-group">Track D · 诊断与发布</div>
+<a class="nav-l3" data-id="D1" href="../hints/d1_bottleneck_diagnosis.html"><span class="nid">D1</span>证据驱动的瓶颈诊断</a>
+<a class="nav-l3" data-id="D2" href="../hints/d2_pareto_config_select.html"><span class="nid">D2</span>噪声下的约束 + Pareto 配置选择</a>
+<a class="nav-l3" data-id="D3" href="../hints/d3_drain_lifecycle.html"><span class="nid">D3</span>Worker drain 状态机与 admission fence</a>
+<a class="nav-l3" data-id="D4" href="../hints/d4_canary_analysis.html"><span class="nid">D4</span>Canary 判定：Argo 的 metric 评估 + 推理 SLO 测量</a>
+<div class="nav-group">Track E · 学习闭环</div>
+<a class="nav-l3" data-id="E1" href="../hints/e1_experience_gate.html"><span class="nid">E1</span>Experience 数据闸门：join、泄漏、合法动作、截尾</a>
+<a class="nav-l3" data-id="E2" href="../hints/e2_off_policy_eval.html"><span class="nid">E2</span>离线策略评估：IPS、SNIPS、DR、ESS 与拒绝</a></nav>
+<main>
+<header class="cover"><div class="kicker">B2 · Track B · 引擎与 KV · 70 分钟 · 难</div><h1>B2 · vLLM v1 调度一步：running 优先、长 prefill 上限、chunked prefill、抢占</h1><p class="lede">vLLM v1 的调度器没有“prefill 阶段”和“decode 阶段”，只有一个 token 预算和“每个请求还差多少 token”；这一题按固定版本的源码规则写出完整的一步，包括 KV 不够时的抢占。</p><p class="small">文件: <a href="https://github.com/kzhou003/inference-cloud-drills/blob/main/mine/b2_iteration_scheduler.py"><code>mine/b2_iteration_scheduler.py</code></a> <span class="muted small">你的代码</span> · <a href="https://github.com/kzhou003/inference-cloud-drills/blob/main/tests/test_b2_iteration_scheduler.py"><code>tests/test_b2_iteration_scheduler.py</code></a> <span class="muted small">测试</span> · <a href="https://github.com/kzhou003/inference-cloud-drills/blob/main/solutions/b2_iteration_scheduler.py"><code>solutions/b2_iteration_scheduler.py</code></a> <span class="muted small">参考解</span></p><label class="done-row"><input type="checkbox" id="done-box" data-id="B2"> 我已完成这道题</label></header>
+<h2 id="b2-1">题面速览</h2>
+<ul>
+<li><strong>在系统中的位置</strong>：引擎每一步调用一次 <a class="src" href="https://github.com/vllm-project/vllm/blob/5e65d6b2adf64d1548c3b25ccc52ad55fcfe8044/vllm/v1/core/sched/scheduler.py#L180">Scheduler.schedule</a>，决定这一步给哪些请求算多少 token。decode 就是“差 1 个 token”的请求，prefill 是“差很多”的请求。</li>
+<li><strong>你要实现</strong>：<code>schedule(state, token_budget, max_num_seqs, long_prefill_threshold, chunked_prefill)</code>。<code>Req</code>、<code>KVPool</code>、<code>State</code>、<code>StepOut</code>、<code>advance</code>（模拟 GPU 执行一步）已经给出。</li>
+<li><strong>难点在这几条规则</strong>：
+<ol>
+<li>先排 RUNNING：每个请求要 <code>num_tokens − num_computed</code> 个，受长 prefill 上限和剩余预算截断。</li>
+<li>KV 不够时抢占 <code>running</code> 的<strong>最后一个</strong>，清零它的进度，放回 <code>waiting</code> <strong>最前面</strong>；抢到自己就停止整个 RUNNING 阶段。</li>
+<li>这一步只要发生过抢占，就<strong>不再接纳</strong> waiting 里的新请求。</li>
+<li>WAITING 阶段受 <code>max_num_seqs</code> 限制；不开 chunked prefill 时放不下整个 prompt 就跳过它，但它保留原来的位置；KV 不够就停，不为新请求抢占。</li>
+<li>最后把每个被调度请求的 <code>num_computed</code> 加上分到的 token 数。</li>
+</ol>
+</li>
+</ul>
+<p><strong>验收要点</strong>：running decode 先于新 prefill · chunked prefill 跨步继续 · 长 prefill 上限让出预算 · 不分块时跳过放不下的 prompt 且保序 · max_num_seqs 限制接纳 · 预算不超 · KV 不足抢占最新者并阻止接纳 · 抢到自己时停止 · waiting 头部阻塞不抢占 · 3000 步随机模拟里预算、并发、KV 都不超且全部完成</p>
+<h2 id="b2-2">直觉与类比</h2>
+
+<div class="callout analogy"><div class="callout-title">类比 · 只有一个灶台的厨房</div><p>每一轮灶台只有固定火力（token 预算）。先照顾锅里已经在煮的菜，每道只要再翻一下（decode 1 token）；剩下的火力再拿来处理新点的菜，大菜可以分几轮慢慢做（chunked prefill），但一轮最多给它固定份额（long prefill 上限），免得把所有火力都占了让锅里的菜糊掉。锅不够了（KV 不够），就把最后放上去的那锅倒掉、回头重做（抢占 = 重算），因为它投入最少。刚倒掉一锅的这一轮，不会再接新单。</p>
+</div>
+<h2 id="b2-3">图解：一步里的两个阶段</h2>
+
+<figure class="flow"><div class="flow-head">schedule() 的两段<span class="flow-hint">悬停节点查看连接</span></div><div class="flow-body" data-flow="{&quot;title&quot;: &quot;schedule() 的两段&quot;, &quot;nodes&quot;: [{&quot;id&quot;: &quot;bud&quot;, &quot;c&quot;: 0.0, &quot;r&quot;: 0.5, &quot;t&quot;: &quot;token 预算&quot;, &quot;s&quot;: &quot;max_num_batched_tokens&quot;, &quot;k&quot;: &quot;dark&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;run&quot;, &quot;c&quot;: 1.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;RUNNING 阶段&quot;, &quot;s&quot;: &quot;按顺序，各取所差&quot;, &quot;k&quot;: &quot;acc&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;kv&quot;, &quot;c&quot;: 2.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;allocate_slots&quot;, &quot;s&quot;: &quot;不够就抢占最后一个&quot;, &quot;k&quot;: &quot;warn&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;wait&quot;, &quot;c&quot;: 1.0, &quot;r&quot;: 1.0, &quot;t&quot;: &quot;WAITING 阶段&quot;, &quot;s&quot;: &quot;仅当本步无抢占&quot;, &quot;k&quot;: &quot;vio&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;adm&quot;, &quot;c&quot;: 2.0, &quot;r&quot;: 1.0, &quot;t&quot;: &quot;接纳新请求&quot;, &quot;s&quot;: &quot;max_num_seqs，KV 不够即停&quot;, &quot;k&quot;: &quot;teal&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;out&quot;, &quot;c&quot;: 3.0, &quot;r&quot;: 0.5, &quot;t&quot;: &quot;StepOut&quot;, &quot;s&quot;: &quot;scheduled · preempted&quot;, &quot;k&quot;: &quot;pass&quot;, &quot;w&quot;: 1.0}], &quot;edges&quot;: [{&quot;a&quot;: &quot;bud&quot;, &quot;b&quot;: &quot;run&quot;, &quot;t&quot;: &quot;&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: false}, {&quot;a&quot;: &quot;run&quot;, &quot;b&quot;: &quot;kv&quot;, &quot;t&quot;: &quot;&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: false}, {&quot;a&quot;: &quot;bud&quot;, &quot;b&quot;: &quot;wait&quot;, &quot;t&quot;: &quot;&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: true}, {&quot;a&quot;: &quot;wait&quot;, &quot;b&quot;: &quot;adm&quot;, &quot;t&quot;: &quot;&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: false}, {&quot;a&quot;: &quot;kv&quot;, &quot;b&quot;: &quot;out&quot;, &quot;t&quot;: &quot;&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: false}, {&quot;a&quot;: &quot;adm&quot;, &quot;b&quot;: &quot;out&quot;, &quot;t&quot;: &quot;&quot;, &quot;k&quot;: &quot;&quot;, &quot;anim&quot;: false, &quot;dash&quot;: false}], &quot;groups&quot;: [], &quot;cfg&quot;: {&quot;cw&quot;: 200.0, &quot;rh&quot;: 104.0, &quot;nw&quot;: 166.0}}"></div><figcaption>抢占在 RUNNING 阶段发生，被抢占的请求回到 waiting 队首；新请求只在 WAITING 阶段、且本步没有抢占时进入。对照 <a class="src" href="https://github.com/vllm-project/vllm/blob/5e65d6b2adf64d1548c3b25ccc52ad55fcfe8044/vllm/v1/core/sched/scheduler.py#L261-L303">抢占循环</a> 和 <a class="src" href="https://github.com/vllm-project/vllm/blob/5e65d6b2adf64d1548c3b25ccc52ad55fcfe8044/vllm/v1/core/sched/scheduler.py#L447-L467">waiting 里的长 prefill 与非分块判断</a>。</figcaption></figure>
+<h2 id="b2-4">逐步演示</h2>
+
+<div class="stepper"><div class="st-head"><span class="st-title">▶ 预算 512，长 prefill 上限 256；两个 decode，waiting 里一个 5000 token 和一个 40 token 的 prompt</span><span class="st-count"></span><span class="st-ctrl"><button type="button" class="btn st-play" data-play="▶ 自动播放" data-pause="❚❚ 暂停">▶ 自动播放</button><button type="button" class="btn st-prev">← 上一步</button><button type="button" class="btn primary st-next">下一步 →</button></span></div><div class="st-dots"></div><div class="st-diagram"><figure class="flow"><div class="flow-body" data-flow="{&quot;title&quot;: &quot;&quot;, &quot;nodes&quot;: [{&quot;id&quot;: &quot;d1&quot;, &quot;c&quot;: 0.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;d1&quot;, &quot;s&quot;: &quot;decode&quot;, &quot;k&quot;: &quot;acc&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;d2&quot;, &quot;c&quot;: 1.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;d2&quot;, &quot;s&quot;: &quot;decode&quot;, &quot;k&quot;: &quot;acc&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;long&quot;, &quot;c&quot;: 2.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;long&quot;, &quot;s&quot;: &quot;5000 token&quot;, &quot;k&quot;: &quot;vio&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;short&quot;, &quot;c&quot;: 3.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;short&quot;, &quot;s&quot;: &quot;40 token&quot;, &quot;k&quot;: &quot;teal&quot;, &quot;w&quot;: 1.0}], &quot;edges&quot;: [], &quot;groups&quot;: [], &quot;cfg&quot;: {&quot;cw&quot;: 160.0, &quot;rh&quot;: 84.0, &quot;nw&quot;: 130.0}}"></div></figure></div><div class="st-body"><div class="step" data-hl="d1,d2"><div class="step-title">1. 第 1 步：RUNNING</div><p><code>d1</code>、<code>d2</code> 各差 1 个 token：各拿 1，预算剩 510。</p>
+</div><div class="step" data-hl="long,short"><div class="step-title">2. 第 1 步：WAITING</div><p><code>long</code> 差 5000，上限截到 256；<code>short</code> 拿 40。<code>scheduled = {d1: 1, d2: 1, long: 256, short: 40}</code>，waiting 清空。没有上限的话 <code>long</code> 会拿走全部 510，<code>short</code> 要等下一步。</p>
+</div><div class="step" data-hl="long"><div class="step-title">3. 第 2 步</div><p><code>long</code> 已经在 running 里，又拿 256（d1、d2 在这一步前产出了 token，所以也各拿 1，示例里省略）。5000 token 的 prompt 大约 20 步才算完，期间其他请求的 decode 照常进行。</p>
+</div></div></div>
+
+<div class="stepper"><div class="st-head"><span class="st-title">▶ KV 只有 4 个 block（每块 16 token），a、b、c 各持有 1 块，各差 1 个 token 且都要第 2 块</span><span class="st-count"></span><span class="st-ctrl"><button type="button" class="btn st-play" data-play="▶ 自动播放" data-pause="❚❚ 暂停">▶ 自动播放</button><button type="button" class="btn st-prev">← 上一步</button><button type="button" class="btn primary st-next">下一步 →</button></span></div><div class="st-dots"></div><div class="st-diagram"><figure class="flow"><div class="flow-body" data-flow="{&quot;title&quot;: &quot;&quot;, &quot;nodes&quot;: [{&quot;id&quot;: &quot;a&quot;, &quot;c&quot;: 0.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;a&quot;, &quot;s&quot;: &quot;需第 2 块&quot;, &quot;k&quot;: &quot;acc&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;b&quot;, &quot;c&quot;: 1.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;b&quot;, &quot;s&quot;: &quot;需第 2 块&quot;, &quot;k&quot;: &quot;acc&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;c&quot;, &quot;c&quot;: 2.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;c&quot;, &quot;s&quot;: &quot;最后加入&quot;, &quot;k&quot;: &quot;todo&quot;, &quot;w&quot;: 1.0}, {&quot;id&quot;: &quot;new&quot;, &quot;c&quot;: 3.0, &quot;r&quot;: 0.0, &quot;t&quot;: &quot;new&quot;, &quot;s&quot;: &quot;waiting&quot;, &quot;k&quot;: &quot;ghost&quot;, &quot;w&quot;: 1.0}], &quot;edges&quot;: [], &quot;groups&quot;: [], &quot;cfg&quot;: {&quot;cw&quot;: 160.0, &quot;rh&quot;: 84.0, &quot;nw&quot;: 130.0}}"></div></figure></div><div class="st-body"><div class="step" data-hl="a"><div class="step-title">1. a 拿到最后一个空闲块</div><p>空闲 1 块，<code>a</code> 分到。</p>
+</div><div class="step" data-hl="b,c"><div class="step-title">2. b 分配失败，抢占 c</div><p><code>running.pop()</code> 弹出 <code>c</code>：释放它的 1 块，<code>num_computed = 0</code>，放到 waiting 最前面。<code>b</code> 再分配成功。</p>
+</div><div class="step" data-hl="new"><div class="step-title">3. 本步不接纳新请求</div><p>发生过抢占，跳过 WAITING 阶段。结果：<code>scheduled = {a: 1, b: 1}</code>，<code>preempted = ['c']</code>，waiting = <code>['c', 'new']</code>，空闲块 0。</p>
+</div></div></div>
+<h2 id="b2-5">易错点</h2>
+<ul>
+<li><strong>先接纳新请求再处理 running。</strong> 已经在生成的请求会被饿死，TPOT 突然变差。<code>test_running_decodes_get_budget_before_new_prefills</code>。</li>
+<li><strong>抢占最早的请求。</strong> FCFS 抢占最后加入的那个：它投入最少，重算浪费最少。<code>test_kv_shortage_preempts_newest_running_and_blocks_waiting</code>。</li>
+<li><strong>被抢占的请求放到 waiting 末尾。</strong> 它会排到后来者后面，可能被反复饿死；源码用 <code>prepend_request</code>。</li>
+<li><strong>抢占后照常接纳新请求。</strong> 刚因为 KV 不够赶走一个，又把空出来的块给新请求：抖动。</li>
+<li><strong>不分块时遇到放不下的 prompt 就整体停住。</strong> 源码是跳过它、继续看下一个，最后把跳过的放回原位。<code>test_non_chunked_skips_prompt_that_does_not_fit_and_keeps_its_place</code>。</li>
+<li><strong>为新请求抢占。</strong> 新请求只能用空闲的块；源码里 waiting 阶段分配失败就 break。<code>test_waiting_head_of_line_stops_without_preemption</code>。</li>
+<li><strong>抢到自己时继续循环。</strong> 自己已经被移出 running，继续给它分配会让 KV 账错乱。<code>test_self_preemption_stops_the_running_pass</code>。</li>
+</ul>
+<h2 id="b2-6">三级提示</h2>
+
+<details class="hint l1"><summary><span class="lvl">L1</span>I/O 示例与关键问题<span class="spoiler-note">方向（轻度剧透）</span></summary><div class="body"><pre><code class="language-python">st = State([Req(&quot;d1&quot;, 101, 50, 100), Req(&quot;d2&quot;, 101, 50, 100)],
+           [Req(&quot;long&quot;, 5000), Req(&quot;short&quot;, 40)], KVPool(1000, 16))
+# (the given test helper also allocates the running requests' existing KV)
+schedule(st, 512, 8, long_prefill_threshold=256).scheduled
+# {'d1': 1, 'd2': 1, 'long': 256, 'short': 40}
+
+# 4 blocks, a/b/c each hold 1 and need a 2nd:
+out = schedule(st2, 100, 8)
+out.scheduled, out.preempted        # ({'a': 1, 'b': 1}, ['c'])
+[r.req_id for r in st2.waiting]     # ['c', 'new']
+</code></pre>
+<h4>关键问题</h4>
+<ol>
+<li>为什么源码里没有“decode 优先”的代码，效果却是 decode 优先？</li>
+<li><code>long_prefill_threshold</code> 解决的是谁的问题？代价是谁的？</li>
+<li>为什么抢占的是 running 的最后一个？</li>
+<li>为什么发生抢占的这一步不接纳新请求？</li>
+<li><code>chunked_prefill=False</code> 时，<code>max_num_batched_tokens</code> 和 <code>max_model_len</code> 有什么关系？</li>
+</ol>
+</div></details>
+
+<details class="hint l2"><summary><span class="lvl">L2</span>思路与常见坑<span class="spoiler-note">拆解与常见坑（中度剧透）</span></summary><div class="body"><ul>
+<li>RUNNING：<code>i = 0</code>，<code>while i &lt; len(running) and budget &gt; 0</code>：
+<ol>
+<li>算 <code>n</code>，套上长 prefill 上限，再 <code>min(n, budget)</code>；<code>n == 0</code> 就 <code>i += 1; continue</code>。</li>
+<li><code>while not kv.allocate(r, r.num_computed + n)</code>：<code>victim = running.pop()</code>，释放、清零、<code>num_preemptions += 1</code>、<code>waiting.insert(0, victim)</code>、记录；<code>victim is r</code> 时设标志并 break。</li>
+<li>有标志就退出 RUNNING 阶段；否则记录、扣预算、<code>i += 1</code>。</li>
+</ol>
+</li>
+<li>WAITING（仅当 <code>not preempted</code>）：<code>while waiting and budget &gt; 0 and len(running) &lt; max_num_seqs</code>：看 <code>waiting[0]</code>；不分块且放不下就弹出到 <code>skipped</code> 并继续；分配失败就 break；成功就移到 running 末尾并记录。最后 <code>waiting[0:0] = skipped</code>。</li>
+<li>收尾：对 <code>scheduled</code> 里每个请求 <code>num_computed += n</code>。注意被抢占的请求不在 running 里，也不在 scheduled 里。</li>
+</ul>
+</div></details>
+
+<details class="hint l3"><summary><span class="lvl">L3</span>详解：答案<span class="spoiler-note">几乎是答案（重度剧透）</span></summary><div class="body"><details class="answer"><summary>关键问题答案</summary><div class="body"><ol>
+<li>RUNNING 阶段先拿预算，而 running 里的 decode 请求每个只差 1 个 token；先服务 running 就等于先服务 decode。源码注释明确说没有分阶段，只有“让 num_computed 追上 num_tokens”。</li>
+<li>解决的是其他请求的问题：一个 30K token 的 prompt 不能一步拿走全部预算、让同批的 decode 卡住一整步（ITL 尖刺）。代价是这个长 prompt 自己的 TTFT 变长，它要更多步才算完。</li>
+<li>它最后加入、投入的计算最少；被抢占的请求要从头重算（recompute，不是换出到 CPU），抢最新的浪费最少。PRIORITY 策略下源码改为抢优先级最低的。</li>
+<li>抢占说明 KV 已经不够了；同一步再接纳新请求，等于把刚腾出来的块交给新人，下一步大概率又要抢占，形成抖动。</li>
+<li>不分块时一个 prompt 必须一步算完，所以有效的最大长度变成 <code>max_num_batched_tokens</code>。vLLM 在启动时直接拒绝 <code>max_num_batched_tokens &lt; max_model_len</code> 且未开 chunked prefill 的配置（B4 会检查这一点）。</li>
+</ol>
+</div></details></div></details>
+<h2 id="b2-7">参考解</h2>
+
+<details class="solution"><summary><span class="lvl">✓</span>solutions/b2_iteration_scheduler.py<span class="spoiler-note">先自己写完、跑过测试再看</span></summary><div class="body"><div class="codebox"><div class="code-head"><span class="path">solutions/b2_iteration_scheduler.py</span><span class="muted small">170 行</span><button type="button" class="btn copy">复制</button></div><pre><code class="language-python">&quot;&quot;&quot;B2 · One vLLM v1 scheduler step: running first, long-prefill cap, chunked prefill, preemption — reference solution.
+
+vLLM&#x27;s `Scheduler.schedule()` (vllm/v1/core/sched/scheduler.py) has no &quot;prefill phase&quot; and
+&quot;decode phase&quot;: every request just has `num_tokens` (prompt + generated so far) and
+`num_computed_tokens`, and each step hands out a token budget so the computed count catches up.
+A decode is a request that is 1 token behind; a prefill is a request many tokens behind.
+
+Rules of `schedule()` (all tested), following the pinned vLLM code with FCFS policy:
+
+1. RUNNING pass, in list order, while budget &gt; 0:
+   n = num_tokens - num_computed; if 0 &lt; long_prefill_threshold &lt; n: n = threshold;
+   n = min(n, budget); skip the request if n == 0.
+   Ask the KV pool for blocks covering num_computed + n tokens. While that fails, preempt the
+   LAST request of `running` (pop it, free its KV, set num_computed = 0, num_preemptions += 1,
+   insert it at the FRONT of `waiting`, record its id in `preempted`). If the victim is the
+   request itself, stop the whole RUNNING pass. Otherwise schedule n tokens for it.
+2. WAITING pass runs only if nothing was preempted in this step. While waiting is non-empty,
+   budget &gt; 0 and len(running) &lt; max_num_seqs, look at the head:
+   n = num_tokens - num_computed, apply long_prefill_threshold as above;
+   if chunked_prefill is False and n &gt; budget: skip this request (it stays in waiting, in its
+   original position relative to other skipped requests) and look at the next one;
+   n = min(n, budget); if the KV pool cannot cover num_computed + n: stop the pass (no
+   preemption for new work); else move it to the end of `running` and schedule n tokens.
+3. Finally every scheduled request&#x27;s num_computed += its tokens.
+Return StepOut(scheduled={req_id: tokens} in scheduling order, preempted=[ids]).
+
+Invariants: sum(scheduled) ≤ token_budget; the KV pool never over-allocates; len(running) only
+grows up to max_num_seqs in the waiting pass.
+
+API
+    Req, KVPool, State, StepOut, advance(state, out)            (given)
+    schedule(state, token_budget, max_num_seqs, long_prefill_threshold=0, chunked_prefill=True) -&gt; StepOut
+&quot;&quot;&quot;
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+
+@dataclass(eq=False)
+class Req:
+    req_id: str
+    num_tokens: int              # prompt + output tokens so far
+    max_new_tokens: int = 1      # finishes after generating this many
+    num_computed: int = 0
+    generated: int = 0
+    num_preemptions: int = 0
+
+
+class KVPool:
+    &quot;&quot;&quot;Counts blocks per request. allocate() is all-or-nothing.&quot;&quot;&quot;
+
+    def __init__(self, num_blocks: int, block_size: int):
+        self.num_blocks, self.block_size = num_blocks, block_size
+        self.held: dict[str, int] = {}
+
+    @property
+    def free_blocks(self) -&gt; int:
+        return self.num_blocks - sum(self.held.values())
+
+    def allocate(self, req: Req, total_tokens: int) -&gt; bool:
+        need = math.ceil(total_tokens / self.block_size) - self.held.get(req.req_id, 0)
+        if need &gt; self.free_blocks:
+            return False
+        if need &gt; 0:
+            self.held[req.req_id] = self.held.get(req.req_id, 0) + need
+        return True
+
+    def free(self, req: Req) -&gt; None:
+        self.held.pop(req.req_id, None)
+
+
+@dataclass
+class State:
+    running: list
+    waiting: list
+    kv: KVPool
+
+
+@dataclass
+class StepOut:
+    scheduled: dict = field(default_factory=dict)
+    preempted: list = field(default_factory=list)
+
+
+def advance(st: State, out: StepOut) -&gt; list[str]:
+    &quot;&quot;&quot;Pretend the GPU ran the step: a request whose computed count caught up samples one token;
+    a request that reached max_new_tokens finishes and frees its KV. Returns finished ids.&quot;&quot;&quot;
+    done = []
+    for r in list(st.running):
+        if r.req_id in out.scheduled and r.num_computed == r.num_tokens:
+            r.num_tokens += 1
+            r.generated += 1
+            if r.generated &gt;= r.max_new_tokens:
+                st.running.remove(r)
+                st.kv.free(r)
+                done.append(r.req_id)
+    return done
+
+
+def schedule(st: State, token_budget: int, max_num_seqs: int, long_prefill_threshold: int = 0,
+             chunked_prefill: bool = True) -&gt; StepOut:
+    &quot;&quot;&quot;Plan one engine step. Mutates the state as described in the module docstring.&quot;&quot;&quot;
+    out = StepOut()
+    budget = token_budget
+
+    # ---- RUNNING first. Already-admitted work gets the budget before new work: a request that
+    # is mid-decode holds KV and a user is watching its stream, so starving it to start a new
+    # prompt hurts TPOT for everyone already admitted. This is &quot;decode-first&quot; in effect, though
+    # the code never says &quot;decode&quot;: a running request 1 token behind just asks for 1 token.
+    i = 0
+    stop = False
+    while i &lt; len(st.running) and budget &gt; 0 and not stop:
+        r = st.running[i]
+        n = r.num_tokens - r.num_computed
+        if 0 &lt; long_prefill_threshold &lt; n:
+            # Cap how much of one long prompt runs per step, so a 30K-token prompt cannot take the
+            # whole budget and stall every decode in the batch (the TTFT-for-others vs ITL trade).
+            n = long_prefill_threshold
+        n = min(n, budget)
+        if n == 0:
+            i += 1
+            continue
+        while not st.kv.allocate(r, r.num_computed + n):
+            # Out of KV. FCFS evicts the most recently admitted request (end of the list): it has
+            # the least work invested, so recomputing it wastes the least. Recompute, not swap:
+            # its KV is simply dropped and it re-prefills prompt + generated tokens later.
+            victim = st.running.pop()
+            st.kv.free(victim)
+            victim.num_computed = 0
+            victim.num_preemptions += 1
+            st.waiting.insert(0, victim)   # front: it goes back in before newer arrivals
+            out.preempted.append(victim.req_id)
+            if victim is r:
+                stop = True                # nothing left to preempt for this request
+                break
+        if stop:
+            break
+        out.scheduled[r.req_id] = n
+        budget -= n
+        i += 1
+
+    # ---- WAITING only if this step did not preempt. Admitting new work in the same step we just
+    # evicted someone for lack of KV would evict-then-refill: thrash.
+    if not out.preempted:
+        skipped = []
+        while st.waiting and budget &gt; 0 and len(st.running) &lt; max_num_seqs:
+            r = st.waiting[0]
+            n = r.num_tokens - r.num_computed
+            if 0 &lt; long_prefill_threshold &lt; n:
+                n = long_prefill_threshold
+            if not chunked_prefill and n &gt; budget:
+                # Without chunking a prompt must fit in one step. Skip it (keep its place) and let
+                # a smaller request behind it use the budget: this is where non-chunked engines
+                # starve long prompts under load.
+                skipped.append(st.waiting.pop(0))
+                continue
+            n = min(n, budget)
+            if not st.kv.allocate(r, r.num_computed + n):
+                break                      # head-of-line: no preemption to admit new work
+            st.waiting.pop(0)
+            st.running.append(r)
+            out.scheduled[r.req_id] = n
+            budget -= n
+        st.waiting[0:0] = skipped          # skipped requests return to the front, in order
+
+    by_id = {r.req_id: r for r in st.running}
+    for rid, n in out.scheduled.items():
+        by_id[rid].num_computed += n
+    return out</code></pre></div></div></details>
+<h2 id="b2-8">面试官追问 &amp; 对照源码</h2>
+<ul>
+<li><strong>“前缀缓存在哪里起作用？”</strong> 新请求进入 WAITING 阶段时先查已缓存的块（<code>get_computed_blocks</code>），<code>num_computed</code> 直接从命中的长度开始，本题省略了这一步。见 <a class="src" href="https://github.com/vllm-project/vllm/blob/5e65d6b2adf64d1548c3b25ccc52ad55fcfe8044/vllm/v1/core/sched/scheduler.py#L400-L405">waiting 阶段的缓存查询</a>。</li>
+<li><strong>“抢占为什么是重算而不是换出？”</strong> v1 默认把被抢占请求的 KV 丢掉，之后重新 prefill（prompt + 已生成的 token）。换出需要 CPU 内存和 PCIe 带宽；对短上下文，重算往往更便宜。lab 的 S2 实验里，过载时大约 500 次抢占形成了“越抢越慢”的正反馈。</li>
+<li><strong>“max_num_seqs 和 max_num_batched_tokens 怎么调？”</strong> 前者限制一步里有多少条序列（decode batch 大小，影响 TPOT 和 KV 压力），后者限制一步的计算量（影响 prefill 吞吐和 ITL）。lab 的 E9 把 <code>max-num-seqs</code> 从 64 降到 48，在不变差的前提下通过了 canary 门禁。</li>
+<li><strong>“推测解码怎么融入？”</strong> <code>num_tokens_with_spec</code> 把草稿 token 算进“差多少”，同一个预算机制就能给验证步分配 token，源码里 RUNNING 阶段的 <code>spec_token_ids</code> 分支就是这个。</li>
+<li>对照：<a class="src" href="https://github.com/vllm-project/vllm/blob/5e65d6b2adf64d1548c3b25ccc52ad55fcfe8044/vllm/v1/core/sched/scheduler.py#L180">Scheduler.schedule</a> · <a class="src" href="https://github.com/vllm-project/vllm/blob/5e65d6b2adf64d1548c3b25ccc52ad55fcfe8044/vllm/config/scheduler.py#L255">SchedulerConfig._verify_args</a>。</li>
+</ul>
+
+<nav class="pager"><a href="b1_reservation_ledger.html">← 上一题 B1</a><a href="b3_quantile_admission.html">B3 下一题 →</a></nav>
+</main>
+<aside class="outline" aria-label="outline"><div class="ttl">本页内容</div>
+<a class="o2" href="#b2-1">题面速览</a>
+<a class="o2" href="#b2-2">直觉与类比</a>
+<a class="o2" href="#b2-3">图解：一步里的两个阶段</a>
+<a class="o2" href="#b2-4">逐步演示</a>
+<a class="o2" href="#b2-5">易错点</a>
+<a class="o2" href="#b2-6">三级提示</a>
+<a class="o2" href="#b2-7">参考解</a>
+<a class="o2" href="#b2-8">面试官追问 &amp; 对照源码</a></aside>
+</div>
+<button class="theme-btn" type="button" id="theme-btn">◐ 主题</button>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/rust.min.js"></script>
+<script>
+/* ai-infra-dev-skills · shared page behaviour. Pure DOM, no dependencies, works from file:// and in print. */
+(function () {
+  "use strict";
+  var NS = "http://www.w3.org/2000/svg";
+  var BODY = document.body || document.documentElement;
+  var KEY = (BODY.getAttribute && BODY.getAttribute("data-store")) || "aids";
+  var store = {
+    get: function (k, d) { try { var v = localStorage.getItem(KEY + ":" + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set: function (k, v) { try { localStorage.setItem(KEY + ":" + k, JSON.stringify(v)); } catch (e) {} }
+  };
+  var PRINT = /[?&]print\b/.test(location.search) || window.__PRINT__;
+  function each(sel, fn, root) { Array.prototype.forEach.call((root || document).querySelectorAll(sel), fn); }
+
+  // ------------------------------------------------------------------ theme
+  function applyTheme(t) { if (t) document.documentElement.setAttribute("data-theme", t); else document.documentElement.removeAttribute("data-theme"); }
+  applyTheme(PRINT ? "light" : store.get("theme", null));
+  function initTheme() {
+    var b = document.getElementById("theme-btn"); if (!b) return;
+    b.addEventListener("click", function () {
+      var cur = document.documentElement.getAttribute("data-theme");
+      var dark = cur ? cur === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+      applyTheme(dark ? "light" : "dark"); store.set("theme", dark ? "light" : "dark");
+    });
+  }
+
+  // ------------------------------------------------------------------ flow diagrams (React-Flow style, static SVG)
+  function el(tag, attrs, parent) { var e = document.createElementNS(NS, tag); for (var k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+  function txt(parent, x, y, s, cls, anchor) { var t = el("text", { x: x, y: y, "class": cls, "text-anchor": anchor || "middle" }, parent); t.textContent = s; return t; }
+  function renderFlow(host, spec) {
+    var cfg = spec.cfg || {}, CW = cfg.cw || 200, RH = cfg.rh || 88, NW = cfg.nw || 160, PAD = 26;
+    var N = {}, maxX = 0, maxY = 0;
+    spec.nodes.forEach(function (n) {
+      var w = NW * n.w, h = n.s ? 52 : 38, x = PAD + n.c * CW, y = PAD + 14 + n.r * RH;
+      N[n.id] = { n: n, x: x, y: y, w: w, h: h, cx: x + w / 2, cy: y + h / 2 };
+      maxX = Math.max(maxX, x + w); maxY = Math.max(maxY, y + h);
+    });
+    var groups = (spec.groups || []).map(function (g) {
+      var x0 = PAD + g.c0 * CW - 14, y0 = PAD + 14 + g.r0 * RH - 28, x1 = PAD + g.c1 * CW + NW + 14, y1 = PAD + 14 + g.r1 * RH + 52 + 14;
+      maxX = Math.max(maxX, x1); maxY = Math.max(maxY, y1); return { g: g, x0: x0, y0: y0, x1: x1, y1: y1 };
+    });
+    var W = maxX + PAD, H = maxY + PAD;
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, width: W, role: "img", "aria-label": spec.title });
+    var uid = "f" + Math.random().toString(36).slice(2, 8);
+    var pat = el("pattern", { id: uid + "dot", width: 16, height: 16, patternUnits: "userSpaceOnUse" }, el("defs", {}, svg));
+    el("circle", { cx: 1, cy: 1, r: 1, "class": "f-bgdot" }, pat);
+    var bg = el("rect", { x: 0, y: 0, width: W, height: H, fill: "url(#" + uid + "dot)" }, svg);
+    groups.forEach(function (G) {
+      var gg = el("g", { "class": "f-grp" + (G.g.k ? " k-" + G.g.k : "") }, svg);
+      el("rect", { x: G.x0, y: G.y0, width: G.x1 - G.x0, height: G.y1 - G.y0, rx: 10 }, gg);
+      txt(gg, G.x0 + 10, G.y0 + 15, G.g.t, "", "start");
+    });
+    var edgeLayer = el("g", {}, svg), nodeLayer = el("g", {}, svg), topLayer = el("g", {}, svg);
+    function side(A, B) {
+      var dx = B.cx - A.cx, dy = B.cy - A.cy;
+      if (Math.abs(dx) >= Math.abs(dy) * 0.9) return dx >= 0 ? ["r", "l"] : ["l", "r"];
+      return dy >= 0 ? ["b", "t"] : ["t", "b"];
+    }
+    function port(P, s) { return s === "r" ? [P.x + P.w, P.cy] : s === "l" ? [P.x, P.cy] : s === "t" ? [P.cx, P.y] : [P.cx, P.y + P.h]; }
+    function dir(s) { return s === "r" ? [1, 0] : s === "l" ? [-1, 0] : s === "t" ? [0, -1] : [0, 1]; }
+    var nodeEdges = {};
+    spec.edges.forEach(function (e) {
+      var as = e.a.split(":"), bs = e.b.split(":"), A = N[as[0]], B = N[bs[0]];
+      var auto = side(A, B), sa = as[1] || auto[0], sb = bs[1] || auto[1];
+      var p0 = port(A, sa), p3 = port(B, sb), d0 = dir(sa), d3 = dir(sb);
+      var dist = Math.hypot(p3[0] - p0[0], p3[1] - p0[1]), off = Math.max(36, Math.min(140, dist * 0.45));
+      if (sa === sb) off = Math.max(off, 60);
+      var p1 = [p0[0] + d0[0] * off, p0[1] + d0[1] * off], p2 = [p3[0] + d3[0] * (off + 6), p3[1] + d3[1] * (off + 6)];
+      var end = [p3[0] + d3[0] * 8, p3[1] + d3[1] * 8];
+      var k = e.k ? " k-" + e.k : "", eid = as[0] + ">" + bs[0];
+      var path = el("path", { d: "M" + p0 + " C" + p1 + " " + p2 + " " + end, "class": "f-e" + k + (e.anim ? " anim" : "") + (e.dash ? " dash" : ""), "data-edge": eid }, edgeLayer);
+      // arrowhead: tip on the target port, body outside the node, drawn above the nodes
+      var bx = p3[0] + d3[0] * 9, by = p3[1] + d3[1] * 9;
+      var ah = el("path", { d: "M" + p3 + " L" + (bx + d3[1] * 4.5) + "," + (by - d3[0] * 4.5) + " L" + (bx - d3[1] * 4.5) + "," + (by + d3[0] * 4.5) + " z", "class": "f-ah" + k, "data-edge": eid }, topLayer);
+      var items = [path, ah];
+      if (e.t) {
+        var t = 0.5, mx = Math.pow(1 - t, 3) * p0[0] + 3 * Math.pow(1 - t, 2) * t * p1[0] + 3 * (1 - t) * t * t * p2[0] + t * t * t * end[0];
+        var my = Math.pow(1 - t, 3) * p0[1] + 3 * Math.pow(1 - t, 2) * t * p1[1] + 3 * (1 - t) * t * t * p2[1] + t * t * t * end[1];
+        var lg = el("g", { "class": "f-el", "data-edge": eid }, topLayer);
+        var tw = 12; for (var ci = 0; ci < e.t.length; ci++) tw += e.t.charCodeAt(ci) > 0x2E7F ? 11.5 : 6.6; tw = Math.max(24, tw);
+        var horiz = (sa === "l" || sa === "r") && (sb === "l" || sb === "r");
+        var gap = horiz ? Math.abs(end[0] - p0[0]) : Math.abs(end[1] - p0[1]);
+        if (horiz && tw > gap - 6) my = Math.min(p0[1], end[1]) - 15;
+        else if (!horiz && sa !== sb && 20 > gap - 4) mx = Math.max(p0[0], end[0]) + tw / 2 + 8;
+        el("rect", { x: mx - tw / 2, y: my - 10, width: tw, height: 18, rx: 5 }, lg);
+        txt(lg, mx, my + 3.5, e.t, "");
+        items.push(lg);
+      }
+      [as[0], bs[0]].forEach(function (id) { (nodeEdges[id] = nodeEdges[id] || []).push({ items: items, other: id === as[0] ? bs[0] : as[0] }); });
+    });
+    var nodeEls = {};
+    spec.nodes.forEach(function (n) {
+      var P = N[n.id], g = el("g", { "class": "f-node" + (n.k ? " k-" + n.k : ""), "data-node": n.id }, nodeLayer);
+      el("rect", { x: P.x, y: P.y, width: P.w, height: P.h, rx: 9, "class": "f-box" }, g);
+      txt(g, P.cx, P.y + (n.s ? 21 : 23.5), n.t, "f-t");
+      if (n.s) txt(g, P.cx, P.y + 39, n.s, "f-s");
+      [[P.x, P.cy], [P.x + P.w, P.cy], [P.cx, P.y], [P.cx, P.y + P.h]].forEach(function (h) { el("circle", { cx: h[0], cy: h[1], r: 2.6, "class": "f-handle" }, g); });
+      nodeEls[n.id] = g;
+      g.addEventListener("mouseenter", function () {
+        if (svg.classList.contains("f-step")) return;
+        svg.classList.add("f-on"); g.classList.add("hl");
+        (nodeEdges[n.id] || []).forEach(function (c) { c.items.forEach(function (x) { x.classList.add("hl"); }); nodeEls[c.other].classList.add("hl"); });
+      });
+      g.addEventListener("mouseleave", function () {
+        if (svg.classList.contains("f-step")) return;
+        svg.classList.remove("f-on"); each(".hl", function (x) { x.classList.remove("hl"); }, svg);
+      });
+    });
+    host.appendChild(svg);
+    try {   // grow the canvas to whatever was drawn (loop edges can swing outside the grid)
+      var bb = svg.getBBox(), x0 = Math.min(0, bb.x - 12), y0 = Math.min(0, bb.y - 12);
+      var x1 = Math.max(W, bb.x + bb.width + 12), y1 = Math.max(H, bb.y + bb.height + 12);
+      svg.setAttribute("viewBox", x0 + " " + y0 + " " + (x1 - x0) + " " + (y1 - y0)); svg.setAttribute("width", x1 - x0);
+      bg.setAttribute("x", x0); bg.setAttribute("y", y0); bg.setAttribute("width", x1 - x0); bg.setAttribute("height", y1 - y0);
+    } catch (err) {}
+  }
+  function initFlows() {
+    each(".flow-body[data-flow]", function (h) {
+      try { renderFlow(h, JSON.parse(h.getAttribute("data-flow"))); } catch (e) { h.textContent = "diagram error: " + e; }
+    });
+  }
+
+  // ------------------------------------------------------------------ steppers (with flow highlighting + autoplay)
+  function initStepper(root) {
+    var steps = Array.prototype.slice.call(root.querySelectorAll(":scope > .st-body > .step"));
+    if (!steps.length) return;
+    root.classList.add("js");
+    var count = root.querySelector(".st-count"), prev = root.querySelector(".st-prev"), next = root.querySelector(".st-next");
+    var play = root.querySelector(".st-play"), dotsBox = root.querySelector(".st-dots"), dia = root.querySelector(".st-diagram");
+    var seen = {}, cur = 0, timer = null;
+    var dots = steps.map(function (s, i) {
+      var b = document.createElement("button"); b.className = "st-dot"; b.type = "button"; b.textContent = String(i + 1);
+      b.title = (s.querySelector(".step-title") || {}).textContent || "";
+      b.addEventListener("click", function () { stop(); show(i); }); dotsBox.appendChild(b); return b;
+    });
+    function show(i) {
+      cur = Math.max(0, Math.min(steps.length - 1, i)); seen[cur] = true;
+      steps.forEach(function (s, j) { s.classList.toggle("active", j === cur); });
+      dots.forEach(function (d, j) { d.classList.toggle("on", j === cur); d.classList.toggle("seen", !!seen[j]); });
+      count.textContent = (cur + 1) + " / " + steps.length; prev.disabled = cur === 0; next.disabled = cur === steps.length - 1;
+      if (!dia) return;
+      var hl = (steps[cur].getAttribute("data-hl") || "").split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+      each("svg", function (svg) { svg.classList.toggle("f-step", hl.length > 0); }, dia);
+      each("[data-node]", function (n) { n.classList.toggle("hl", hl.indexOf(n.getAttribute("data-node")) >= 0); }, dia);
+      each("[data-edge]", function (e) { var ab = e.getAttribute("data-edge").split(">"); e.classList.toggle("hl", hl.indexOf(ab[0]) >= 0 && hl.indexOf(ab[1]) >= 0); }, dia);
+    }
+    function stop() { if (timer) { clearInterval(timer); timer = null; play.textContent = play.getAttribute("data-play"); } }
+    play.addEventListener("click", function () {
+      if (timer) { stop(); return; }
+      if (cur === steps.length - 1) show(0);
+      play.textContent = play.getAttribute("data-pause");
+      timer = setInterval(function () { if (cur >= steps.length - 1) stop(); else show(cur + 1); }, 2600);
+    });
+    prev.addEventListener("click", function () { stop(); show(cur - 1); });
+    next.addEventListener("click", function () { stop(); show(cur + 1); });
+    root.setAttribute("tabindex", "0");
+    root.addEventListener("keydown", function (e) {
+      if (e.target !== root) return;
+      if (e.key === "ArrowRight") { stop(); show(cur + 1); e.preventDefault(); }
+      if (e.key === "ArrowLeft") { stop(); show(cur - 1); e.preventDefault(); }
+    });
+    show(0);
+  }
+
+  // ------------------------------------------------------------------ tabs, copy, scroll-spy, progress
+  function initTabs() {
+    each(".tabs", function (t) {
+      var btns = t.querySelectorAll(":scope > .tab-heads > .tab-btn"), panes = t.querySelectorAll(":scope > .tab-pane");
+      Array.prototype.forEach.call(btns, function (b, i) {
+        b.addEventListener("click", function () {
+          Array.prototype.forEach.call(btns, function (x, j) { x.classList.toggle("on", i === j); });
+          Array.prototype.forEach.call(panes, function (x, j) { x.classList.toggle("on", i === j); });
+        });
+      });
+    });
+  }
+  function initCopy() {
+    each(".codebox .copy", function (b) {
+      b.addEventListener("click", function () {
+        var code = b.closest(".codebox").querySelector("code").innerText, label = b.textContent;
+        var done = function () { b.textContent = BODY.getAttribute("data-copied") || "✓"; setTimeout(function () { b.textContent = label; }, 1200); };
+        if (navigator.clipboard) navigator.clipboard.writeText(code).then(done, function () {}); else done();
+      });
+    });
+  }
+  function initSpy() {
+    var links = Array.prototype.slice.call(document.querySelectorAll(".sidebar a[href^='#'], .outline a[href^='#']"));
+    if (!links.length) return;
+    var targets = links.map(function (a) { return document.getElementById(decodeURIComponent(a.getAttribute("href").slice(1))); });
+    function onScroll() {
+      var best = -1;
+      targets.forEach(function (t, i) { if (t && t.getBoundingClientRect().top < 130) best = i; });
+      var id = best >= 0 && targets[best] ? targets[best].id : null;
+      links.forEach(function (a) { a.classList.toggle("cur", !!id && a.getAttribute("href") === "#" + id); });
+    }
+    addEventListener("scroll", onScroll, { passive: true }); onScroll();
+  }
+  function initProgress() {
+    var done = store.get("done", {}) || {};
+    var box = document.getElementById("done-box");
+    if (box) {
+      var id = box.getAttribute("data-id"); box.checked = !!done[id];
+      box.addEventListener("change", function () { var d = store.get("done", {}) || {}; if (box.checked) d[id] = true; else delete d[id]; store.set("done", d); });
+    }
+    each(".sidebar a[data-id]", function (a) { a.classList.toggle("done", !!done[a.getAttribute("data-id")]); });
+    var cards = document.querySelectorAll(".card[data-id]");
+    if (!cards.length) return;
+    function refresh() {
+      var d = store.get("done", {}) || {}, n = 0, mins = 0, total = 0;
+      Array.prototype.forEach.call(cards, function (c) {
+        var m = +c.getAttribute("data-min") || 0, on = !!d[c.getAttribute("data-id")]; total += m;
+        c.classList.toggle("done", on); var cb = c.querySelector("input.chk"); if (cb) cb.checked = on;
+        if (on) { n += 1; mins += m; }
+      });
+      var bar = document.getElementById("prog-bar"), t = document.getElementById("prog-text");
+      if (bar) bar.style.width = (100 * n / cards.length).toFixed(1) + "%";
+      if (t) t.textContent = (t.getAttribute("data-fmt") || "{n} / {N} · {m} / {M} min")
+        .replace("{n}", n).replace("{N}", cards.length).replace("{m}", mins).replace("{M}", total);
+    }
+    each("input.chk", function (cb) {
+      cb.addEventListener("click", function (e) { e.stopPropagation(); });
+      cb.addEventListener("change", function () {
+        var d = store.get("done", {}) || {}, id = cb.closest(".card").getAttribute("data-id");
+        if (cb.checked) d[id] = true; else delete d[id]; store.set("done", d); refresh();
+      });
+    });
+    refresh();
+  }
+
+  function boot() {
+    initTheme(); initFlows(); each(".stepper", initStepper); initTabs(); initCopy(); initSpy(); initProgress();
+    if (window.hljs) each("pre code[class*='language-']", function (c) { try { window.hljs.highlightElement(c); } catch (e) {} });
+    if (PRINT) each("details", function (d) { d.open = true; });
+    document.documentElement.setAttribute("data-ready", "1");
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
+})();
+
+</script>
+</body>
+</html>
